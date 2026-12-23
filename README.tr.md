@@ -29,7 +29,7 @@ Görüntüler Windows'ta çalışan uygulamadan alındı.
 - **Ses, parlaklık, uygulama başlatıcı**, açık ve koyu tema, Türkçe ve İngilizce
 
 Tek bir yerel program (Rust ve Direct2D). **Hesap, telemetri ve reklam yok.**
-[Ölçümler](docs/PERFORMANCE.md) · [Gizlilik](docs/PRIVACY-SECURITY.md) · [Bilinen sınırlamalar](docs/LIMITATIONS.md) (İngilizce)
+[Ölçümler](docs/PERFORMANCE.md) · [Gizlilik](PRIVACY.md) · [Bilinen sınırlamalar](docs/LIMITATIONS.md) (İngilizce)
 
 ## Kurulum
 

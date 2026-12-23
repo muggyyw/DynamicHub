@@ -422,7 +422,7 @@ if ($Package) {
     New-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Force | Out-Null
     Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' AllowDevelopmentWithoutDevLicense 1 -Type DWord
     Add-AppxPackage -Register (Resolve-Path "$Package\AppxManifest.xml").Path
-    $p = Get-AppxPackage HubIsle.DynamicHub; Assert $p 'not registered'
+    $p = Get-AppxPackage muggy.DynamicHubHubIsle; Assert $p 'not registered'
     try {
       Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App"; Assert (Until { (SettingsWindow) -ne [IntPtr]::Zero } 10000) 'did not start'; Start-Sleep 1
       Press (SettingsWindow) 'Next'; Press (SettingsWindow) 'Next'; Press (SettingsWindow) 'Notifications of other apps'; Start-Sleep 4; Shot '60-consent'
@@ -435,7 +435,8 @@ if ($Package) {
       Panel 'Notifications'; Shot '63-packaged-panel'
       $state = $A::FromHandle((Hub)).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'Not available|Permission|Access|caught|Verification' }
       "toast shown in the hub: $([bool]$hit); panel: $($state -join '; ')"
-    } finally { Get-Process DynamicHub -ErrorAction SilentlyContinue | Stop-Process -Force; Get-AppxPackage HubIsle.DynamicHub | Remove-AppxPackage }
+      Get-Content "$env:LOCALAPPDATA\Packages\$($p.PackageFamilyName)\LocalCache\Local\DynamicHub\diagnostics.log" -Tail 12 -ErrorAction SilentlyContinue
+    } finally { Get-Process DynamicHub -ErrorAction SilentlyContinue | Stop-Process -Force; Get-AppxPackage muggy.DynamicHubHubIsle | Remove-AppxPackage }
   }
 }
 Skip 'Several monitors, mixed DPI, changing monitors' 'the test machine has one virtual display; placement logic has unit tests'

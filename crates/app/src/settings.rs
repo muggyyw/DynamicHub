@@ -400,7 +400,8 @@ fn activities(g: &mut Rows, m: &mut Model) {
         }
         g.toggle("set.sounds", &mut m.s.sounds);
     }
-    if m.s.on(WidgetId::Notifications) {
+    // The packaged version cannot change these settings of Windows.
+    if m.s.on(WidgetId::Notifications) && !win::packaged() {
         g.toggle("set.only_hub", &mut m.s.only_hub);
         if m.s.only_hub && quiet::state() == quiet::State::Failed {
             g.ui.caption(r(g.x + 16.0, g.y, g.w - 32.0, 18.0), g.ui.t("quiet.failed"));

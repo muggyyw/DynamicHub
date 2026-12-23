@@ -29,7 +29,7 @@ Screenshots are taken from the program running on Windows.
 - **Sound, brightness, app launcher**, light and dark themes, English and Turkish
 
 It is one native program (Rust and Direct2D), with **no account, no telemetry and no ads**.
-[Measurements](docs/PERFORMANCE.md) · [Privacy](docs/PRIVACY-SECURITY.md) · [Known limitations](docs/LIMITATIONS.md)
+[Measurements](docs/PERFORMANCE.md) · [Privacy](PRIVACY.md) · [Known limitations](docs/LIMITATIONS.md)
 
 ## Install
 

@@ -6,9 +6,13 @@ Requires Windows, Rust (stable, MSVC) and NSIS 3.
 cargo test --workspace
 cargo build --release -p dynamic-hub --target x86_64-pc-windows-msvc
 New-Item -ItemType Directory -Force dist
-makensis /DVERSION=1.1.1 "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi
+makensis /DVERSION=1.1.2 "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi
 packaging\msix\build.ps1 -Exe target\x86_64-pc-windows-msvc\release\DynamicHub.exe   # optional
 ```
+
+The last command makes the package for the Microsoft Store. `tests/windows/store.ps1` runs it
+on a test machine, takes the pictures for the Store page and runs the certification kit. Raise
+the version before each upload.
 
 The installer is self-contained and works offline. `/S` installs silently;
 `Uninstall.exe /S` keeps user data, `/S /PURGE` removes it.
