@@ -1,0 +1,52 @@
+<p align="center"><img src="assets/logo.png" width="96" alt=""></p>
+
+# Dynamic Hub
+
+[English](README.md)
+
+Windows ekranının üst kenarında duran, küçük ve uyarlanabilir bir merkez. Bıraktığın sekmeyi
+küçük bir kapsülde gösterir, bir şey olunca büyür, tıklayınca tam panele dönüşür.
+
+**[Windows için indir](../../releases/latest)** · Windows 10 (1809) veya üzeri, 64 bit · ücretsiz ve açık kaynak
+
+<p align="center">
+  <img src="docs/images/system-capsule.png" width="410" alt="Kapsülde işlemci ve bellek">
+  <img src="docs/images/notification.png" width="410" alt="Bildirim">
+  <img src="docs/images/panel.png" width="410" alt="Sistem paneli">
+  <img src="docs/images/calendar.png" width="410" alt="Takvim paneli">
+</p>
+
+Görüntüler Windows'ta çalışan uygulamadan alındı.
+
+## Neler yapıyor?
+
+- **Medya**: çalan parça, kapağı ve denetimleri
+- **Sistem**: işlemci, bellek, ekran kartı, ağ ve disk; istersen kapsülde canlı
+- **Bildirimler**: diğer uygulamaların bildirimleri Windows pencereleri yerine hub'da, değiştirilebilen veya kapatılabilen yumuşak seslerle
+- **Zamanlayıcı, kronometre, odak süresi, takvim ve hatırlatıcılar**
+- **Dosya rafı**: dosyaları bırak, başka yere sürükle, ilerlemesini görerek kopyala veya taşı
+- **Pano geçmişi**: şifreli, sen açana kadar kapalı
+- **Ses, parlaklık, uygulama başlatıcı**, açık ve koyu tema, Türkçe ve İngilizce
+
+Tek bir yerel program (Rust ve Direct2D). **Hesap, telemetri ve reklam yok.**
+[Ölçümler](docs/PERFORMANCE.md) · [Gizlilik](docs/PRIVACY-SECURITY.md) · [Bilinen sınırlamalar](docs/LIMITATIONS.md) (İngilizce)
+
+## Kurulum
+
+1. [Releases](../../releases/latest) sayfasından `DynamicHub-<sürüm>-setup.exe` dosyasını indir.
+2. Çalıştır. Yönetici izni gerekmez.
+
+Dosya **henüz imzalı değil**, bu yüzden Windows SmartScreen uyarabilir. Güveniyorsan
+*Ek bilgi → Yine de çalıştır* seç. Dosyanın özetini release'deki `SHA256SUMS.txt` ile
+karşılaştırabilir veya programı kendin derleyebilirsin.
+
+| Kısayol | |
+|---|---|
+| `Ctrl+Alt+Space` | Hub'ı aç veya kapat |
+| `Ctrl+Alt+V` | Pano geçmişi (açıldıysa) |
+| `Ctrl+Alt+H` | Gizle veya göster |
+| `Ctrl+Tab`, `Tab`, `Esc` | Sekmeler, denetimler, kapat |
+
+## Lisans
+
+[MIT](LICENSE). Başkalarına ait bileşenler: [üçüncü taraf bildirimleri](THIRD-PARTY-NOTICES.md).

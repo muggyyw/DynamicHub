@@ -1,0 +1,93 @@
+name: Windows
+# Builds and verifies on a real Windows machine. A version tag also publishes the installer.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['crates/**', 'installer/**', 'assets/**', 'tests/**', 'packaging/**', 'Cargo.*', '.github/workflows/windows.yml']
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          rustc --version
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --workspace --target x86_64-pc-windows-msvc 2>&1 | Tee-Object out/tests.txt
+          $t = $LASTEXITCODE
+          cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings 2>&1 | Tee-Object out/clippy.txt
+          $c = $LASTEXITCODE
+          if ($t -or $c) { exit 1 }
+      - name: Release build
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo build --release -p dynamic-hub --target x86_64-pc-windows-msvc 2>&1 | Tee-Object out/build.txt
+          exit $LASTEXITCODE
+      - name: Installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress | Out-Null }
+            $env:PATH += ";${env:ProgramFiles(x86)}\NSIS"
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          makensis /V2 "/DVERSION=$v" "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi 2>&1 | Tee-Object out/installer.txt
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item target\x86_64-pc-windows-msvc\release\DynamicHub.exe dist\
+          powershell -NoProfile -File packaging\msix\build.ps1 -Exe dist\DynamicHub.exe 2>&1 | Tee-Object out/msix.txt
+          if ($LASTEXITCODE) { exit 1 }
+          Get-FileHash dist\*.exe, dist\*.msix -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Tee-Object dist/SHA256SUMS.txt
+      - name: Verify on the desktop
+        shell: powershell
+        timeout-minutes: 20
+        run: .\tests\windows\verify.ps1 -Setup (Get-ChildItem dist\*-setup.exe).FullName -Out out -Package dist\msix -MediaHelper target\x86_64-pc-windows-msvc\debug\examples\media_session.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DynamicHub
+          path: |
+            dist
+            out
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path out/report.md) {
+            Get-Content out/report.md | Add-Content $env:GITHUB_STEP_SUMMARY
+            Select-String -Path out/report.md -Pattern 'FAIL|failed\.$' | ForEach-Object { "::notice::$($_.Line)" }
+          }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to attach the installer to the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DynamicHub
+      - run: |
+          cd dist
+          test -f "DynamicHub-${TAG#v}-setup.exe"
+          sha256sum "DynamicHub-${TAG#v}-setup.exe" > SHA256SUMS.txt
+          gh release view "$TAG" > /dev/null || gh release create "$TAG" --draft --generate-notes
+          gh release upload "$TAG" "DynamicHub-${TAG#v}-setup.exe" SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false

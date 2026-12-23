@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Optional package. It gives the program an identity, which Windows requires before
+     it lets a desktop program ask for access to notifications. PUBLISHER must equal the
+     subject of the signing certificate. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap3 desktop rescap">
+  <Identity Name="HubIsle.DynamicHub" Publisher="CN=HubIsle" Version="1.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Dynamic Hub</DisplayName>
+    <PublisherDisplayName>HubIsle</PublisherDisplayName>
+    <Logo>logo150.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-US" />
+    <Resource Language="tr-TR" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="DynamicHub.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Dynamic Hub" Description="A small adaptive hub at the top of the screen"
+                          BackgroundColor="transparent" Square150x150Logo="logo150.png" Square44x44Logo="logo44.png" />
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="DynamicHub.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="DynamicHub" Enabled="false" DisplayName="Dynamic Hub" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <uap3:Capability Name="userNotificationListener" />
+  </Capabilities>
+</Package>
