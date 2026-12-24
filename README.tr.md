@@ -7,7 +7,7 @@
 Windows ekranının üst kenarında duran, küçük ve uyarlanabilir bir merkez. Bıraktığın sekmeyi
 küçük bir kapsülde gösterir, bir şey olunca büyür, tıklayınca tam panele dönüşür.
 
-**[Windows için indir](../../releases/latest)** · Windows 10 (1809) veya üzeri, 64 bit · ücretsiz ve açık kaynak
+**[Microsoft Store](https://apps.microsoft.com/detail/9mvfvfsnpvfw)** · **[Kurulum dosyası](../../releases/latest)** · Windows 10 (1809) veya üzeri, 64 bit · ücretsiz ve açık kaynak
 
 <p align="center">
   <img src="docs/images/system-capsule.png" width="410" alt="Kapsülde işlemci ve bellek">
@@ -33,10 +33,15 @@ Tek bir yerel program (Rust ve Direct2D). **Hesap, telemetri ve reklam yok.**
 
 ## Kurulum
 
+**[Microsoft Store'dan indir](https://apps.microsoft.com/detail/9mvfvfsnpvfw)**: Microsoft imzalar, SmartScreen uyarısı çıkmaz, kendiliğinden güncellenir.
+Bu sürümde Windows kendi bildirimlerini de göstermeye devam eder.
+
+Ya da GitHub'daki kurulum dosyasını kullan; o sürüm bildirimleri yalnızca hub'da gösterebilir. İkisini birden kurma.
+
 1. [Releases](../../releases/latest) sayfasından `DynamicHub-<sürüm>-setup.exe` dosyasını indir.
 2. Çalıştır. Yönetici izni gerekmez.
 
-Dosya **henüz imzalı değil**, bu yüzden Windows SmartScreen uyarabilir. Güveniyorsan
+GitHub'daki dosya **henüz imzalı değil**, bu yüzden Windows SmartScreen uyarabilir. Güveniyorsan
 *Ek bilgi → Yine de çalıştır* seç. Dosyanın özetini release'deki `SHA256SUMS.txt` ile
 karşılaştırabilir veya programı kendin derleyebilirsin.
 

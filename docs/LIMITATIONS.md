@@ -2,7 +2,7 @@
 
 | Area | What to expect |
 |---|---|
-| Signing | The installer from GitHub is not signed; SmartScreen warns on first start |
+| Signing | The installer from GitHub is not signed; SmartScreen warns on first start. The Microsoft Store version is signed by Microsoft |
 | Notifications of other apps | Windows decides through a consent prompt meant for programs with package identity, so some systems may refuse. Without change events (normal installer) the hub looks once a second |
 | Do not disturb | The hub's own mode is separate from that of Windows |
 | Notifications only in the hub | The hub turns off "Show notification banners" and "Play a sound" per app, as the Windows settings page does, and restores the previous values when it hides or closes. The first notification ever of an app Windows has not listed yet may still show a banner. If the hub is ended by force, they stay off until it starts again. Not available in the Microsoft Store version, which may not change these settings: there, Windows shows its banners too |

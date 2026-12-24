@@ -7,7 +7,7 @@
 A small adaptive hub at the top of your Windows screen. It keeps the tab you left open in a
 small capsule, grows when something happens, and opens into a full panel with a click.
 
-**[Download for Windows](../../releases/latest)** · Windows 10 (1809) or newer, 64-bit · free and open source
+**[Microsoft Store](https://apps.microsoft.com/detail/9mvfvfsnpvfw)** · **[Installer](../../releases/latest)** · Windows 10 (1809) or newer, 64-bit · free and open source
 
 <p align="center">
   <img src="docs/images/system-capsule.png" width="410" alt="CPU and memory in the capsule">
@@ -33,10 +33,15 @@ It is one native program (Rust and Direct2D), with **no account, no telemetry an
 
 ## Install
 
+**[Get it from the Microsoft Store](https://apps.microsoft.com/detail/9mvfvfsnpvfw)**: signed by Microsoft, no SmartScreen warning, updates by itself.
+In this version Windows also keeps showing its own notification banners.
+
+Or use the installer from GitHub, which can show notifications only in the hub. Install one of the two, not both.
+
 1. Download `DynamicHub-<version>-setup.exe` from [Releases](../../releases/latest).
 2. Run it. No administrator rights are needed.
 
-The file is **not signed yet**, so Windows SmartScreen may warn: choose *More info → Run anyway*
+The GitHub installer is **not signed yet**, so Windows SmartScreen may warn: choose *More info → Run anyway*
 if you trust it. You can compare its checksum with `SHA256SUMS.txt` in the release, or build it yourself.
 
 | Shortcut | |
