@@ -99,7 +99,7 @@ try {
   # 3. Banner and sound of the sender switched off by the user in Windows: the hub still shows it and plays its sound.
   $n = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Demo.Mail'; if (-not (Test-Path $n)) { New-Item $n -Force | Out-Null }
   Set-ItemProperty $n ShowBanner 0 -Type DWord; Set-ItemProperty $n SoundFile ''
-  Press (Win) $text.tr.Activities; Press (Win) 'Cam'; Shot 'store-banners'; [void][S]::PostMessage((Win), 0x10, 0, 0); Start-Sleep 1
+  Press (Win) $text.tr.Activities; Press (Win) 'Aç'; Start-Sleep 4; Shot 'store-banners' $false; Say "opened: $((Get-Process SystemSettings -ErrorAction SilentlyContinue).Count) settings page of Windows"; Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force; [void][S]::PostMessage((Win), 0x10, 0, 0); Start-Sleep 1
   function Heard { @(Get-Content "$data\diagnostics.log" | Select-String '\[sound\]').Count }
   $before = Heard; Toast 'Yalnızca hub' 'Windows bildirimi kapalı'; Start-Sleep 2; Shot 'store-only-hub' $false; Start-Sleep 1
   Say "sound attempts of the hub: $before before, $(Heard) after one notification"; Log-Tail 'only hub'
