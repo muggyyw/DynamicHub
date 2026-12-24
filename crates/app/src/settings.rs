@@ -400,8 +400,12 @@ fn activities(g: &mut Rows, m: &mut Model) {
         }
         g.toggle("set.sounds", &mut m.s.sounds);
     }
-    // The packaged version cannot change these settings of Windows.
-    if m.s.on(WidgetId::Notifications) && !win::packaged() {
+    // The packaged version cannot change these settings of Windows, only lead there.
+    if m.s.on(WidgetId::Notifications) && win::packaged() {
+        if g.buttons("set.banners", &["set.banners.open"]).is_some() {
+            m.go(Cmd::Launch("ms-settings:notifications".into(), String::new(), false, g.ui.t("set.banners.open").into()));
+        }
+    } else if m.s.on(WidgetId::Notifications) {
         g.toggle("set.only_hub", &mut m.s.only_hub);
         if m.s.only_hub && quiet::state() == quiet::State::Failed {
             g.ui.caption(r(g.x + 16.0, g.y, g.w - 32.0, 18.0), g.ui.t("quiet.failed"));

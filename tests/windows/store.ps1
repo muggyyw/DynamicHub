@@ -46,7 +46,7 @@ function Shot($name, $crop = $true) {
   foreach ($n in 1..10) { $d = [S]::FindWindow('#32770', [NullString]::Value); if ($d -eq [IntPtr]::Zero) { break }; [void][S]::PostMessage($d, 0x10, 0, 0); Start-Sleep -Milliseconds 300 }
   # The upper middle of the desktop: without the icons on the left and the task bar.
   [void][S]::SetCursorPos(8, 990); Start-Sleep -Milliseconds 500
-  $x = 0; $w = 1024; $h = 768; if ($crop) { $x = 160; $w = 1600; $h = 900 }
+  $x = 0; $w = [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize.Width; $h = [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize.Height; if ($crop) { $x = 160; $w = 1600; $h = 900 }
   $i = New-Object System.Drawing.Bitmap $w, $h; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($x, 0, 0, 0, $i.Size); $g.Dispose(); $i.Save("$Out\$name.png"); $i.Dispose()
 }
 function Toast($title, $body, $id = 'Demo.Mail') {
@@ -79,7 +79,7 @@ try {
   Start-Sleep 3
   $text = @{
     en = @{ System = 'System'; Timers = 'Timers'; Calendar = 'Calendar'; Ten = '10 min'; Settings = 'Settings'; Look = 'Appearance'; Title = 'Lunch at 12:30?'; Body = 'The new place around the corner' }
-    tr = @{ System = 'Sistem'; Timers = 'Zamanlayıcılar'; Calendar = 'Takvim'; Ten = '10 dk'; Settings = 'Ayarlar'; Look = 'Görünüm'; Title = 'Öğle yemeği 12:30?'; Body = 'Köşedeki yeni yer' }
+    tr = @{ System = 'Sistem'; Timers = 'Zamanlayıcılar'; Calendar = 'Takvim'; Ten = '10 dk'; Settings = 'Ayarlar'; Look = 'Görünüm'; Activities = 'Etkinlikler'; Title = 'Öğle yemeği 12:30?'; Body = 'Köşedeki yeni yer' }
   }
   foreach ($l in 'en', 'tr') {
     $t = $text[$l]
@@ -96,6 +96,13 @@ try {
       Keys 0x11, 0x12, 0x20; Press (Hub) $t.Settings; [void](Wait-For { (Win) -ne [IntPtr]::Zero }); [void][S]::SetWindowPos((Win), 0, 530, 110, 0, 0, 5); Press (Win) $t.Look; Shot "store-$l-5-settings"
     } catch { Say "$l failed: $_"; Shot "store-$l-failed" $false }
   }
+  # 3. Banner and sound of the sender switched off by the user in Windows: the hub still shows it and plays its sound.
+  $n = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Demo.Mail'; if (-not (Test-Path $n)) { New-Item $n -Force | Out-Null }
+  Set-ItemProperty $n ShowBanner 0 -Type DWord; Set-ItemProperty $n SoundFile ''
+  Press (Win) $text.tr.Activities; Press (Win) 'Cam'; Shot 'store-banners'; [void][S]::PostMessage((Win), 0x10, 0, 0); Start-Sleep 1
+  function Heard { @(Get-Content "$data\diagnostics.log" | Select-String '\[sound\]').Count }
+  $before = Heard; Toast 'Yalnızca hub' 'Windows bildirimi kapalı'; Start-Sleep 2; Shot 'store-only-hub' $false; Start-Sleep 1
+  Say "sound attempts of the hub: $before before, $(Heard) after one notification"; Log-Tail 'only hub'
 } catch { Say "FAILED: $_"; Shot 'store-failed' $false } finally { Stop-Hub; Remove-AppxPackage $p }
 if ($Certify) {
   $w = [Diagnostics.Stopwatch]::StartNew(); $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"

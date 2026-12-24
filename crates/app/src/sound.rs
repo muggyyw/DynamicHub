@@ -12,9 +12,8 @@ pub fn play(s: Sound, volume: f32) {
     stop();
     let Some(b) = wav(s, volume) else { return };
     *buf = b;
-    if !unsafe { PlaySoundW(PCWSTR(buf.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) }.as_bool() {
-        log("sound", "could not be played");
-    }
+    let ok = unsafe { PlaySoundW(PCWSTR(buf.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) }.as_bool();
+    log("sound", if ok { "played" } else { "could not be played" });
 }
 
 pub fn stop() {

@@ -950,8 +950,9 @@ impl App {
         if a == Access::Allowed {
             if let Some(seen) = &self.seen_toasts {
                 let new: Vec<Toast> = list.iter().filter(|t| !seen.contains(&t.id) && !self.m.s.notify_blocked.contains(&t.app)).take(5).cloned().collect();
-                // Windows plays its own sound with its own banner: only one of the two.
-                let heard = quiet::state() == quiet::State::Held && new.iter().any(|t| !self.m.s.dnd || self.m.s.notify_priority.contains(&t.app));
+                // Where the hub could hold Windows back but did not, Windows already plays a sound.
+                // The packaged version never can, so there the choice of sound decides.
+                let heard = (win::packaged() || quiet::state() == quiet::State::Held) && new.iter().any(|t| !self.m.s.dnd || self.m.s.notify_priority.contains(&t.app));
                 if heard {
                     sound::play(self.m.s.sound, self.m.s.sound_volume);
                 }

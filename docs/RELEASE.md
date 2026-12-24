@@ -6,7 +6,7 @@ Requires Windows, Rust (stable, MSVC) and NSIS 3.
 cargo test --workspace
 cargo build --release -p dynamic-hub --target x86_64-pc-windows-msvc
 New-Item -ItemType Directory -Force dist
-makensis /DVERSION=1.1.2 "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi
+makensis /DVERSION=1.1.3 "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi
 packaging\msix\build.ps1 -Exe target\x86_64-pc-windows-msvc\release\DynamicHub.exe   # optional
 ```
 

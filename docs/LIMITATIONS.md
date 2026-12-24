@@ -5,7 +5,7 @@
 | Signing | The installer from GitHub is not signed; SmartScreen warns on first start. The Microsoft Store version is signed by Microsoft |
 | Notifications of other apps | Windows decides through a consent prompt meant for programs with package identity, so some systems may refuse. Without change events (normal installer) the hub looks once a second |
 | Do not disturb | The hub's own mode is separate from that of Windows |
-| Notifications only in the hub | The hub turns off "Show notification banners" and "Play a sound" per app, as the Windows settings page does, and restores the previous values when it hides or closes. The first notification ever of an app Windows has not listed yet may still show a banner. If the hub is ended by force, they stay off until it starts again. Not available in the Microsoft Store version, which may not change these settings: there, Windows shows its banners too |
+| Notifications only in the hub | The hub turns off "Show notification banners" and "Play a sound" per app, as the Windows settings page does, and restores the previous values when it hides or closes. The first notification ever of an app Windows has not listed yet may still show a banner. If the hub is ended by force, they stay off until it starts again. Not available in the Microsoft Store version, which may not change these settings: there, Windows shows its banners too, unless Do not disturb is on |
 | Output device switching | Windows has no public interface; the hub opens the Windows sound settings instead |
 | Brightness | Only displays that report it to Windows, normally laptop panels |
 | Media | Only apps that report to Windows (`GlobalSystemMediaTransportControls`). Controls an app does not support are disabled |

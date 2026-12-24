@@ -34,7 +34,7 @@ Tek bir yerel program (Rust ve Direct2D). **Hesap, telemetri ve reklam yok.**
 ## Kurulum
 
 **[Microsoft Store'dan indir](https://apps.microsoft.com/detail/9mvfvfsnpvfw)**: Microsoft imzalar, SmartScreen uyarısı çıkmaz, kendiliğinden güncellenir.
-Bu sürümde Windows kendi bildirimlerini de göstermeye devam eder.
+Bu sürümde Windows'ta *Rahatsız etmeyin*'i açmadıkça Windows kendi bildirimlerini de gösterir.
 
 Ya da GitHub'daki kurulum dosyasını kullan; o sürüm bildirimleri yalnızca hub'da gösterebilir. İkisini birden kurma.
 
