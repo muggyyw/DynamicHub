@@ -1,7 +1,7 @@
 //! Global media sessions (Spotify, browsers, players) through the documented WinRT API.
 use crate::model::Event;
 use crate::{model::*, shell, win::*};
-use std::{collections::HashMap, sync::{atomic::{AtomicBool, Ordering}, mpsc::*, Arc}, time::{Duration, Instant}};
+use std::{collections::HashMap, sync::{atomic::{AtomicBool, Ordering}, mpsc::*, Arc}, time::Duration};
 use windows::{
     core::*,
     Foundation::TypedEventHandler,
@@ -14,28 +14,32 @@ type Manager = GlobalSystemMediaTransportControlsSessionManager;
 type Sess = GlobalSystemMediaTransportControlsSession;
 type Status = GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
-const RETRY: Duration = Duration::from_secs(10);
-
 pub fn start(bus: Bus) -> SyncSender<MediaCmd> {
     let (tx, rx) = sync_channel(64);
     let wake = tx.clone();
     spawn("media", move || {
         // Right after signing in, or while it restarts, the Windows service does not answer.
-        while let Err(e) = run(&bus, &rx, &wake) {
-            log("media", format_args!("sessions unavailable: 0x{:08X}", e.code().0));
+        let (mut patience, mut visual) = (Patience::default(), false);
+        while let Err(e) = run(&bus, &rx, &wake, &mut visual) {
+            if patience.first() {
+                log("media", format_args!("sessions unavailable: 0x{:08X}", e.code().0));
+            }
             bus.send(Event::Media(Default::default()));
-            let until = Instant::now() + RETRY;
-            while let Some(left) = until.checked_duration_since(Instant::now()) {
-                if matches!(rx.recv_timeout(left), Ok(MediaCmd::Stop) | Err(RecvTimeoutError::Disconnected)) {
-                    return;
+            let go_on = patience.wait(&rx, |m| {
+                if let MediaCmd::Visualize(v) = m {
+                    visual = v;
                 }
+                !matches!(m, MediaCmd::Stop)
+            });
+            if !go_on {
+                return;
             }
         }
     });
     tx
 }
 
-fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Result<()> {
+fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>, visual: &mut bool) -> Result<()> {
     let m = Manager::RequestAsync()?.join()?;
     let ping = |w: &SyncSender<MediaCmd>| {
         let w = w.clone();
@@ -54,7 +58,6 @@ fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Resul
     let mut art: HashMap<String, (String, Option<crate::gfx::Img>)> = HashMap::new();
     let mut chosen: Option<String> = None;
     let mut meter: Option<IAudioMeterInformation> = None;
-    let mut visual = false;
     let mut quiet = 0u32;
     let mut dirty = true;
     loop {
@@ -89,7 +92,7 @@ fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Resul
             bus.send(Event::Media(Media { sessions, current }));
             dirty = false;
         }
-        let msg = if visual {
+        let msg = if *visual {
             match rx.recv_timeout(Duration::from_millis(40)) {
                 Err(RecvTimeoutError::Timeout) => {
                     if meter.is_none() {
@@ -138,7 +141,7 @@ fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Resul
                 });
             let r = match (c, cur) {
                 (MediaCmd::Refresh, _) => { dirty = true; Ok(true) }
-                (MediaCmd::Visualize(v), _) => { visual = v; quiet = 0; meter = None; Ok(true) }
+                (MediaCmd::Visualize(v), _) => { *visual = v; quiet = 0; meter = None; Ok(true) }
                 (MediaCmd::Select(id), _) => { chosen = Some(id); dirty = true; Ok(true) }
                 (MediaCmd::Stop, _) | (_, None) => Ok(true),
                 (MediaCmd::Toggle, Some(s)) => s.TryTogglePlayPauseAsync().and_then(|o| o.join()),

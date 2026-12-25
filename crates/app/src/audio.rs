@@ -3,7 +3,7 @@
 //! the Windows sound page for that instead of relying on undocumented interfaces.
 use crate::model::Event;
 use crate::{model::*, shell, win::*};
-use std::{sync::mpsc::*, time::{Duration, Instant}};
+use std::{sync::mpsc::*, time::Duration};
 use windows::{
     core::*,
     Win32::{
@@ -13,8 +13,6 @@ use windows::{
         System::Com::*,
     },
 };
-
-const RETRY: Duration = Duration::from_secs(10);
 
 enum Msg {
     Cmd(AudioCmd),
@@ -92,13 +90,13 @@ pub fn start(bus: Bus) -> Handle {
     let t = Tx(tx.clone());
     spawn("audio", move || {
         // Right after signing in the sound service may not be up yet.
+        let mut patience = Patience::default();
         while let Err(e) = run(&bus, &rx, t.clone()) {
-            log("audio", format_args!("service unavailable: 0x{:08X}", e.code().0));
-            let until = Instant::now() + RETRY;
-            while let Some(left) = until.checked_duration_since(Instant::now()) {
-                if matches!(rx.recv_timeout(left), Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected)) {
-                    return;
-                }
+            if patience.first() {
+                log("audio", format_args!("service unavailable: 0x{:08X}", e.code().0));
+            }
+            if !patience.wait(&rx, |m| !matches!(m, Msg::Stop)) {
+                return;
             }
         }
     });

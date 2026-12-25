@@ -343,3 +343,31 @@ pub fn monitor(m: HMONITOR) -> Option<hub_core::position::Monitor> {
         primary: i.monitorInfo.dwFlags & 1 != 0,
     })
 }
+
+/// Waits longer each time before a Windows service that does not answer is asked again.
+#[derive(Default)]
+pub struct Patience(u32);
+impl Patience {
+    pub fn first(&self) -> bool {
+        self.0 == 0
+    }
+    /// False when the thread should end. Messages that arrive meanwhile go to `keep`,
+    /// which answers whether to go on.
+    pub fn wait<T>(&mut self, rx: &std::sync::mpsc::Receiver<T>, mut keep: impl FnMut(T) -> bool) -> bool {
+        use std::{sync::mpsc::RecvTimeoutError::*, time::{Duration, Instant}};
+        let until = Instant::now() + Duration::from_secs(10 << self.0.min(5));
+        self.0 += 1;
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(left) {
+                Ok(m) => {
+                    if !keep(m) {
+                        return false;
+                    }
+                }
+                Err(Timeout) => return true,
+                Err(Disconnected) => return false,
+            }
+        }
+        true
+    }
+}

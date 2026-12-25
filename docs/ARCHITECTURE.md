@@ -55,6 +55,9 @@ paced to the refresh rate of the display the capsule is on and stop when every s
 
 ## Storage
 
+One storage thread (`disk.rs`) writes in order, so a slow disk never holds up a frame; closing
+the program waits for it.
+
 `%LOCALAPPDATA%\DynamicHub`: settings, timers, reminders, shelf (opt-in), unfinished
 transfers, clipboard history (opt-in, DPAPI-encrypted) and a size-limited log. Files are
 replaced atomically; a damaged file is set aside and the previous copy or defaults are
