@@ -74,11 +74,11 @@ function Find($h, $name, $like = $false) {
   }
 }
 function Need($h, $name, $like = $false) { $e = Until { Find $h $name $like } 4000; Assert $e "control '$name' not found"; $e }
-function Press($h, $name) {
+function Press($h, $name, [switch]$Last) {
   # A visible label and its control share a name: take the control.
   $p = $null
   $byName = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)
-  $e = Until { $A::FromHandle($h).FindAll('Descendants', $byName) | Where-Object { $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text } | Select-Object -First 1 } 4000
+  $e = Until { $A::FromHandle($h).FindAll('Descendants', $byName) | Where-Object { $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text } | Select-Object -Last $(if ($Last) { 1 } else { 99 }) | Select-Object -First 1 } 4000
   Assert $e "control '$name' not found"
   if ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle() }
   elseif ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke() }
@@ -87,7 +87,8 @@ function Press($h, $name) {
   Start-Sleep -Milliseconds 350
 }
 function MouseOn($h, $name) { $q = (Need $h $name).Current.BoundingRectangle; Click ([int]($q.X + $q.Width / 2)) ([int]($q.Y + $q.Height / 2)) }
-function OpenHub { if ((Rect (Hub)).B - (Rect (Hub)).T -lt 150) { Key $CTRL, $ALT, $SPACE; Start-Sleep -Milliseconds 700 } }
+# Standing at a side the capsule itself can be tall, but only a panel is wide as well.
+function OpenHub { $r = Rect (Hub); if ($r.B - $r.T -lt 150 -or $r.R - $r.L -lt 150) { Key $CTRL, $ALT, $SPACE; Start-Sleep -Milliseconds 700 } }
 function Panel($tab) { OpenHub; Press (Hub) $tab; Start-Sleep -Milliseconds 500 }
 function CloseHub { Key $ESC; Start-Sleep -Milliseconds 600 }
 function SettingsWindow { [N]::FindWindow('DynamicHub.Settings', [NullString]::Value) }
@@ -134,7 +135,7 @@ Check 'Silent per-user installation' {
   "program $([math]::Round((Get-Item $exe).Length / 1MB, 2)) MB, setup $([math]::Round((Get-Item $Setup).Length / 1MB, 2)) MB"
 }
 Check 'Version information and signature state' {
-  $v = (Get-Item $exe).VersionInfo; Assert ($v.ProductName -eq 'Dynamic Hub') 'no product name'
+  $v = (Get-Item $exe).VersionInfo; Assert ($v.ProductName -eq 'Dynamic Hub') 'no product name'; Assert ((Get-Item $Setup).Name -like "*-$($v.ProductVersion)-setup.exe") "program says $($v.ProductVersion)"
   "$($v.ProductName) $($v.ProductVersion); signature: $((Get-AuthenticodeSignature $exe).Status)"
 }
 Check 'First start shows the introduction' { Launch; Assert (Until { (SettingsWindow) -ne [IntPtr]::Zero }) 'no window'; Start-Sleep 1; Shot '01-introduction'; [void](Need (SettingsWindow) 'Welcome to Dynamic Hub') }
@@ -329,7 +330,8 @@ Check 'Start with Windows can be switched on and off' {
   Assert ($v -like '*DynamicHub.exe*--startup') "value '$v'"; Press (SettingsWindow) 'Start with Windows'
   Assert (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').DynamicHub) 'not removed'; $v
 }
-Check 'Alignment changes at once' { Press (SettingsWindow) 'Position'; Press (SettingsWindow) 'Left'; Start-Sleep 1; $r = Rect (Hub); Assert ($r.L -lt 40) "left $($r.L)"; Press (SettingsWindow) 'Centre' }
+Check 'Alignment changes at once' { Press (SettingsWindow) 'Position'; Press (SettingsWindow) 'Left' -Last; Start-Sleep 1; $r = Rect (Hub); Assert ($r.L -lt 40) "left $($r.L)"; Assert ($r.R - $r.L -gt $r.B - $r.T) 'stands upright'; Press (SettingsWindow) 'Centre' }
+Check 'Screen edge changes at once' { Press (SettingsWindow) 'Left'; Start-Sleep 1; $r = Rect (Hub); Assert ($r.B - $r.T -gt $r.R - $r.L -and $r.L -lt 40) "$($r.R - $r.L)x$($r.B - $r.T) at $($r.L)"; Press (SettingsWindow) 'Top'; Start-Sleep 1; $r = Rect (Hub); Assert ($r.R - $r.L -gt $r.B - $r.T) 'still upright' }
 Check 'Tab key moves a visible focus' { [N]::ShowWindow((SettingsWindow), 9) | Out-Null; Key $TAB; Key $TAB; Start-Sleep -Milliseconds 300; Shot '48-keyboard-focus'; $f = $A::FocusedElement.Current; "focused: $($f.Name) ($($f.ControlType.ProgrammaticName))" }
 Check 'The mouse wheel scrolls every settings page' {
   Add-Type 'using System;using System.Runtime.InteropServices;public static class Wh{[DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int g,uint f);}'
