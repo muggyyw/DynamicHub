@@ -395,7 +395,7 @@ Check 'Frame times while animating' {
 Check 'A new version is offered; later means later' {
   Quit; Launch @('--test-update'); Away; [void](Need (Hub) 'Update'); Start-Sleep -Milliseconds 700; Shot '65-update-question'; $t = 'A new version is available'; [void](Need (Hub) $t)
   Press (Hub) 'Later'; Start-Sleep 1; Assert (-not (Find (Hub) 'Update')) 'still asking'
-  $a = (Get-Content "$data\settings.json" -Raw | ConvertFrom-Json).update_after; Assert ($a -gt [DateTimeOffset]::UtcNow.AddDays(2).ToUnixTimeMilliseconds()) "stored: $a"
+  $until = (Get-Content "$data\settings.json" -Raw | ConvertFrom-Json).update_after; Assert ($until -gt [DateTimeOffset]::UtcNow.AddDays(2).ToUnixTimeMilliseconds()) "stored: $until"
   Quit; Launch @('--test-update'); Away; Start-Sleep 3; Assert (-not (Find (Hub) 'Update')) 'asked again at once'
   Start-Process $exe '--settings'; Assert (Until { (SettingsWindow) -ne [IntPtr]::Zero }) 'no window'; Press (SettingsWindow) 'About'; Start-Sleep -Milliseconds 400; Shot '66-update-page'; [void](Need (SettingsWindow) 'Update')
 }
