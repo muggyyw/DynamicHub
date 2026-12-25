@@ -26,6 +26,7 @@ Screenshots are taken from the program running on Windows.
 - **Timers, stopwatch, focus sessions, calendar and reminders**
 - **File shelf**: drop files, take them out elsewhere, copy or move them with progress
 - **Clipboard history**: encrypted, off until you turn it on
+- **Goes where you want it**: drag it with the mouse; at the left or right edge it stands upright
 - **Sound, brightness, app launcher**, light and dark themes, English and Turkish
 
 It is one native program (Rust and Direct2D), with **no account, no telemetry and no ads**.

@@ -2,7 +2,7 @@
 //! ever talk to this through `Event`s, which keeps them independent of each other.
 use crate::gfx::Img;
 use hub_core::{
-    activity::ActivityManager, clipboard::History, config::Settings, datetime::Date, i18n::Lang, machine::HubMachine,
+    activity::ActivityManager, clipboard::History, config::Settings, datetime::Date, i18n::Lang, machine::HubMachine, position::Dock,
     reminders::Reminders, shelf::Shelf, theme::Theme, timers::Timers,
     transfer::{Collision, Job, Outcome, Plan, Progress, Rate}, widgets::WidgetId,
 };
@@ -207,6 +207,8 @@ pub enum Event {
     TaskStarted(Task),
     TaskEnded(u32, Option<u32>),
     LaunchFailed(String),
+    /// What became of the files on the shelf.
+    Shelf(Vec<(String, hub_core::shelf::Info)>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -318,6 +320,8 @@ pub struct Model {
     pub th: Theme,
     pub h24: bool,
     pub hub: HubMachine,
+    /// The edge the hub is at right now, which differs from the setting during a drag.
+    pub dock: Dock,
     pub acts: ActivityManager,
     pub notices: VecDeque<Notice>,
     pub media: Media,
@@ -331,6 +335,8 @@ pub struct Model {
     pub toasts: Vec<Toast>,
     pub timers: Timers,
     pub clips: History,
+    /// Result of the last clipboard search: text, state of the history, entries.
+    pub found: Option<(String, u64, Vec<u64>)>,
     pub thumbs: HashMap<u64, Option<Img>>,
     pub shelf: Shelf,
     pub transfers: Vec<Transfer>,

@@ -226,7 +226,8 @@ fn update(j: &IBackgroundCopyJob, d: &mut Download) {
     unsafe {
         let mut p = BG_JOB_PROGRESS::default();
         if j.GetProgress(&mut p).is_ok() {
-            let delta = p.BytesTransferred.saturating_sub(d.done) as f64 * 2.0;
+            // What was there at the first look did not arrive in the last half second.
+            let delta = if d.done == 0 { 0.0 } else { p.BytesTransferred.saturating_sub(d.done) as f64 * 2.0 };
             d.rate = if d.rate == 0.0 { delta } else { d.rate * 0.7 + delta * 0.3 };
             d.done = p.BytesTransferred;
             d.total = (p.BytesTotal != u64::MAX).then_some(p.BytesTotal);

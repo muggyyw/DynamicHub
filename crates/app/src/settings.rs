@@ -1,6 +1,6 @@
 //! Settings window and first-launch introduction.
 use crate::{gfx::*, model::*, quiet, sound, ui::*, win};
-use hub_core::{brand, config::*, hotkey::Hotkey, position::{Align, MonitorChoice}, sound::Sound, theme::{Appearance, ACCENTS}, widgets::{Requires, WidgetId}};
+use hub_core::{brand, config::*, hotkey::Hotkey, position::{Align, Dock, MonitorChoice}, sound::Sound, theme::{Appearance, ACCENTS}, widgets::{Requires, WidgetId}};
 
 const PAGES: [(&str, &str); 8] = [
     ("set.general", "settings"),
@@ -320,12 +320,22 @@ fn position(g: &mut Rows, m: &mut Model) {
         m.s.monitor = items[i].0.clone();
         g.dirty = true;
     }
-    g.choice("set.align", &mut m.s.align, &[(Align::Left, "align.left"), (Align::Center, "align.center"), (Align::Right, "align.right")]);
-    for (k, v, lo, hi) in [("set.dx", &mut m.s.offset_x, -400.0, 400.0), ("set.dy", &mut m.s.offset_y, 0.0, 200.0)] {
-        let mut f = *v as f32;
-        g.slider(k, &mut f, lo, hi, 1.0, |v| format!("{v:.0} px"));
-        *v = f as i32;
+    g.choice("set.dock", &mut m.s.dock, &[(Dock::Left, "align.left"), (Dock::Top, "dock.top"), (Dock::Right, "align.right")]);
+    let px = |v: f32| format!("{v:.0} px");
+    if m.s.dock.side() {
+        let p = pct(m);
+        g.slider("set.along", &mut m.s.along, 0.0, 1.0, 0.01, p);
+    } else {
+        g.choice("set.align", &mut m.s.align, &[(Align::Left, "align.left"), (Align::Center, "align.center"), (Align::Right, "align.right")]);
+        // Everywhere the hub can be dragged to.
+        let half = mons.iter().map(|x| x.work.w as f32 * 48.0 / x.dpi as f32).fold(400.0, f32::max).round();
+        let mut f = m.s.offset_x as f32;
+        g.slider("set.dx", &mut f, -half, half, 1.0, px);
+        m.s.offset_x = f as i32;
     }
+    let mut f = m.s.offset_y as f32;
+    g.slider("set.dy", &mut f, 0.0, 200.0, 1.0, px);
+    m.s.offset_y = f as i32;
     g.choice("set.fullscreen", &mut m.s.fullscreen, &[(Fullscreen::Hide, "fs.hide"), (Fullscreen::Show, "fs.show")]);
 }
 

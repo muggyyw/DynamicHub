@@ -6,8 +6,19 @@ use hub_core::{clipboard::Content, config::IdleContent, datetime::{Date, DateTim
 pub const TABS_H: f32 = 34.0;
 const PAD: f32 = 14.0;
 
+/// Width of the capsule at the left or right edge.
+const UPRIGHT: f32 = 46.0;
+
 pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32, f32) {
     match s {
+        HubState::Idle | HubState::DoNotDisturb | HubState::Compact | HubState::Multiple if m.dock.side() => {
+            let bits = upright_bits(m, s);
+            let content = bits.iter().map(|b| b.height() + BIT_GAP).sum::<f32>() - BIT_GAP + 24.0;
+            let other = if upright_other(m, s).is_some() { 34.0 } else { 0.0 };
+            // The width chosen for the lying capsule becomes the length of the standing one.
+            let least = if matches!(s, HubState::Idle | HubState::DoNotDisturb) && m.s.idle != IdleContent::Icon { m.s.idle_width * 0.5 } else { 52.0 };
+            (UPRIGHT, (content + other).max(least))
+        }
         HubState::Hidden | HubState::Suppressed => (60.0, 30.0),
         HubState::Idle | HubState::DoNotDisturb => {
             let base = m.s.idle_width;
@@ -67,6 +78,7 @@ pub fn describe(m: &Model, s: HubState) -> String {
 pub fn draw(ui: &mut Ui, m: &mut Model, s: HubState, q: R) {
     match s {
         HubState::Hidden | HubState::Suppressed => {}
+        HubState::Idle | HubState::DoNotDisturb | HubState::Compact | HubState::Multiple if m.dock.side() => upright(ui, m, s, q),
         HubState::Idle | HubState::DoNotDisturb => idle(ui, m, q),
         HubState::Compact | HubState::Multiple => compact(ui, m, q),
         HubState::Expanded => expanded(ui, m, q),
@@ -96,15 +108,19 @@ fn glance_text(m: &Model, w: WidgetId) -> (&'static str, String) {
     }
 }
 
+fn glance_name(m: &Model, w: WidgetId) -> String {
+    match (w, &m.sample) {
+        (WidgetId::System, Some(s)) => format!("{} {}, {} {}", m.t("sys.cpu"), f::percent(s.cpu, m.lang), m.t("sys.mem"),
+            f::percent(s.mem_used as f32 / s.mem_total.max(1) as f32, m.lang)),
+        (WidgetId::System, None) => m.t("widget.system").to_owned(),
+        _ => glance_text(m, w).1,
+    }
+}
+
 /// The last tab in one line. An activity running meanwhile is one click away.
 fn glance(ui: &mut Ui, m: &mut Model, w: WidgetId, mut q: R) {
     let th = ui.th;
-    let name = match (w, &m.sample) {
-        (WidgetId::System, Some(s)) => format!("{} {}, {} {}", ui.t("sys.cpu"), f::percent(s.cpu, m.lang), ui.t("sys.mem"),
-            f::percent(s.mem_used as f32 / s.mem_total.max(1) as f32, m.lang)),
-        (WidgetId::System, None) => ui.t("widget.system").to_owned(),
-        _ => glance_text(m, w).1,
-    };
+    let name = glance_name(m, w);
     ui.hit_all(id("idle", 0), q, &name, m.s.radius);
     if let Some(a) = m.acts.primary().map(|a| a.widget) {
         let c = q.take_right(32.0).center(24.0, 24.0);
@@ -365,6 +381,214 @@ fn compact(ui: &mut Ui, m: &mut Model, q: R) {
             ui.text(b, &t, Font::BodyStrong, th.text, Al::Left);
         }
         _ => {}
+    }
+}
+
+// ----- the capsule standing at the left or right edge -----
+
+/// One element of the standing capsule, top to bottom.
+enum Bit {
+    Icon(&'static str, Color),
+    Strong(String),
+    Small(String, Color),
+    /// Progress, with an icon inside.
+    Ring(f32, Color, Option<&'static str>),
+    Art,
+    Wave,
+    Bar(f32),
+    Mark,
+}
+const BIT_GAP: f32 = 4.0;
+
+impl Bit {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Icon(..) | Self::Mark => 20.0,
+            Self::Strong(_) => 16.0,
+            Self::Small(..) => 14.0,
+            Self::Ring(..) => 24.0,
+            Self::Art => 28.0,
+            Self::Wave => 18.0,
+            Self::Bar(_) => 58.0,
+        }
+    }
+}
+
+/// Activity behind the small button at the end.
+fn upright_other(m: &Model, s: HubState) -> Option<WidgetId> {
+    match s {
+        HubState::Compact | HubState::Multiple => m.acts.secondary().first().map(|a| a.widget),
+        _ => m.glance_tab().and(m.acts.primary()).map(|a| a.widget),
+    }
+}
+
+fn upright_bits(m: &Model, s: HubState) -> Vec<Bit> {
+    let (th, lang) = (m.th, m.lang);
+    // Hours over minutes; a third line holds AM or PM.
+    let clock = || {
+        let (t, _) = win::local();
+        f::time(t.h, t.min, m.h24).split([':', '.', ' ']).filter(|s| !s.is_empty()).map(|s| Bit::Strong(s.into())).collect::<Vec<_>>()
+    };
+    let dated = || {
+        let d = win::local().0.date;
+        let mut v = vec![Bit::Small(f::weekday_short(d.weekday(), lang).into(), th.text2), Bit::Strong(d.d.to_string())];
+        v.push(Bit::Small(f::month(d.m, lang).chars().take(3).collect(), th.text2));
+        v.extend(clock());
+        v
+    };
+    let mut v = Vec::new();
+    if matches!(s, HubState::Idle | HubState::DoNotDisturb) {
+        if m.s.dnd {
+            v.push(Bit::Icon("moon", th.accent));
+        }
+        match m.glance_tab() {
+            Some(WidgetId::System) => {
+                let s = m.sample.as_ref();
+                let mem = s.map(|s| s.mem_used as f32 / s.mem_total.max(1) as f32);
+                for (k, x) in [("sys.cpu.short", s.map(|s| s.cpu)), ("sys.mem.short", mem)] {
+                    v.push(Bit::Small(m.t(k).into(), th.text2));
+                    v.push(Bit::Strong(x.map_or("–".into(), |x| f::percent(x, lang))));
+                }
+            }
+            Some(WidgetId::Media) => {
+                v.push(Bit::Art);
+                v.push(Bit::Icon(if m.media.now().is_some_and(|s| s.playing) { "play" } else { "pause" }, th.text2));
+            }
+            Some(WidgetId::Notifications) => v.extend([Bit::Icon("bell", th.accent), Bit::Strong(m.toasts.len().to_string())]),
+            Some(WidgetId::Audio) => {
+                let (icon, text) = glance_text(m, WidgetId::Audio);
+                v.extend([Bit::Icon(icon, th.accent), Bit::Small(text, th.text)]);
+            }
+            Some(_) => v.extend(dated()),
+            None => {
+                match m.s.idle {
+                    IdleContent::Icon if m.s.dnd => {}
+                    IdleContent::Icon => v.push(Bit::Mark),
+                    IdleContent::DateTime => v.extend(dated()),
+                    _ => v.extend(clock()),
+                }
+                if m.audio.input.as_ref().is_some_and(|i| i.muted) && m.s.on(WidgetId::Audio) {
+                    v.push(Bit::Icon("mic-off", th.error));
+                }
+            }
+        }
+        return v;
+    }
+    let Some(a) = m.acts.primary() else { return v };
+    match a.widget {
+        WidgetId::Media => {
+            v.push(Bit::Art);
+            let playing = m.media.now().is_some_and(|s| s.playing);
+            v.push(if playing && m.s.visualizer { Bit::Wave } else { Bit::Icon(if playing { "play" } else { "pause" }, th.text2) });
+        }
+        WidgetId::Audio if a.key == "mic" => {
+            let on = m.audio.input.as_ref().is_some_and(|i| !i.muted);
+            v.push(if on { Bit::Icon("mic", th.success) } else { Bit::Icon("mic-off", th.error) });
+        }
+        WidgetId::Audio if a.key == "device" => v.push(Bit::Icon("headphones", th.accent)),
+        WidgetId::Audio => {
+            if let Some(o) = &m.audio.output {
+                let s = if o.muted { m.t("muted").to_owned() } else { f::percent(o.volume, lang) };
+                v.extend([Bit::Icon(volume_icon(o), th.text), Bit::Bar(if o.muted { 0.0 } else { o.volume }), Bit::Small(s, th.text2)]);
+            }
+        }
+        WidgetId::Timers => {
+            let now = win::unix();
+            match m.timers.featured(now) {
+                Some(t) => {
+                    let c = if t.kind == Kind::Break { th.success } else { th.accent };
+                    v.extend([Bit::Ring(1.0 - t.progress(now), c, (!t.running()).then_some("pause")), Bit::Small(f::countdown(t.left(now)), th.text)]);
+                }
+                None => v.extend([Bit::Icon("timer", th.accent), Bit::Small(f::clock(m.timers.stopwatch.elapsed(now) / 1000), th.text)]),
+            }
+        }
+        WidgetId::Transfers => match work(m) {
+            Some((Some(p), ..)) => v.extend([Bit::Ring(p, th.accent, None), Bit::Small(f::percent(p, lang), th.text)]),
+            Some((None, _, detail)) => v.extend([Bit::Icon("terminal", th.accent), Bit::Small(detail, th.text)]),
+            None => {}
+        },
+        WidgetId::Battery => {
+            if let Some(p) = m.battery {
+                let low = !p.plugged && p.level * 100.0 <= m.s.low_battery as f32;
+                v.extend([Bit::Icon(battery_icon(&p), if low { th.error } else if p.plugged { th.success } else { th.text }), Bit::Small(f::percent(p.level, lang), th.text)]);
+            }
+        }
+        WidgetId::Shelf => v.extend([Bit::Icon("inbox", th.accent), Bit::Strong(m.shelf.items.len().to_string())]),
+        _ => {}
+    }
+    v
+}
+
+fn upright(ui: &mut Ui, m: &mut Model, s: HubState, q: R) {
+    let th = ui.th;
+    let idle = matches!(s, HubState::Idle | HubState::DoNotDisturb);
+    let bits = upright_bits(m, s);
+    let other = upright_other(m, s);
+    let mut b = q;
+    if other.is_some() {
+        b.h -= 34.0;
+    }
+    if idle {
+        let name = match m.glance_tab() {
+            Some(w) => glance_name(m, w),
+            None if m.s.idle == IdleContent::Icon => ui.t("open_hub").to_owned(),
+            None => idle_text(m),
+        };
+        ui.hit_all(id("idle", 0), q, &name, m.s.radius);
+    } else {
+        ui.hit_all(id("main", 0), b, ui.t("open_activity"), m.s.radius);
+    }
+    if let Some(o) = other {
+        let c = r(q.x, q.bottom() - 38.0, q.w, 30.0).center(28.0, 28.0);
+        ui.p.fill(c, 14.0, th.elevated);
+        let verb = ui.t(if idle { "open_activity" } else { "switch_activity" });
+        let name = format!("{verb}: {}", ui.t(&format!("widget.{}", o.descriptor().key)));
+        if ui.icon_button_with(id("other", 0), c, o.descriptor().icon, &name, 13.0, th.text2, true) {
+            if idle {
+                m.go(Cmd::Open(o));
+            } else {
+                m.acts.cycle(win::now());
+            }
+        }
+        if !idle && m.acts.secondary().len() > 1 {
+            ui.p.fill(r(c.right() - 7.0, c.y + 1.0, 7.0, 7.0), 3.5, th.accent);
+        }
+    }
+    let total = bits.iter().map(|b| b.height() + BIT_GAP).sum::<f32>() - BIT_GAP;
+    let mut y = b.cy() - total / 2.0;
+    for (n, bit) in bits.into_iter().enumerate() {
+        let c = r(q.x + 2.0, y, q.w - 4.0, bit.height());
+        y += bit.height() + BIT_GAP;
+        match bit {
+            Bit::Icon(i, col) => ui.p.icon(c, i, 16.0, col),
+            // The idle capsule is named as a whole already.
+            Bit::Strong(t) if idle => ui.p.text(c, &t, Font::BodyStrong, th.text, Al::Center),
+            Bit::Small(t, col) if idle => ui.p.text(c, &t, Font::Caption, col, Al::Center),
+            Bit::Strong(t) => ui.text(c, &t, Font::BodyStrong, th.text, Al::Center),
+            Bit::Small(t, col) => ui.text(c, &t, Font::Caption, col, Al::Center),
+            Bit::Ring(p, col, icon) => {
+                let a = ui.anim(id("upring", n), 2, p, ui.motion.content());
+                ui.p.ring(c.center(22.0, 22.0), 2.5, a, th.text.alpha(0.14), col);
+                if let Some(i) = icon {
+                    ui.p.icon(c, i, 10.0, th.text2);
+                }
+            }
+            Bit::Art => {
+                if let Some(s) = m.media.now() {
+                    art(ui, s, c.center(28.0, 28.0), 7.0);
+                }
+            }
+            Bit::Wave => {
+                let col = media_color(ui, m);
+                wave(ui, m, c.center(24.0, 16.0), col);
+            }
+            Bit::Bar(v) => ui.bar_up(id("osd", 1), c.center(5.0, c.h), v, th.accent, ui.t("volume")),
+            Bit::Mark => {
+                let a = c.center(14.0, 5.0);
+                ui.p.fill(r(a.x, a.y - 2.5, a.w, a.h), 2.5, th.text2);
+                ui.p.fill(r(c.cx() - 2.0, c.cy() + 1.8, 4.0, 4.0), 2.0, th.accent);
+            }
+        }
     }
 }
 
@@ -932,7 +1156,11 @@ fn clipboard(ui: &mut Ui, m: &mut Model, mut q: R) {
         ui.p.icon(b.take_left(22.0), "eye-off", 13.0, ui.th.warning);
         ui.caption(b, ui.t("clip.private.on"));
     }
-    let list: Vec<_> = m.clips.search(&m.forms.clip).into_iter().cloned().collect();
+    // Searching reads every text completely: once per change, not in every frame.
+    if m.found.as_ref().is_none_or(|(q, rev, _)| *q != m.forms.clip || *rev != m.clips.rev()) {
+        m.found = Some((m.forms.clip.clone(), m.clips.rev(), m.clips.search(&m.forms.clip).iter().map(|e| e.id).collect()));
+    }
+    let list = m.found.as_ref().map(|f| f.2.clone()).unwrap_or_default();
     if list.is_empty() {
         let searching = !m.forms.clip.trim().is_empty();
         ui.empty(q, "clipboard-list", ui.t(if searching { "nothing" } else { "clip.none" }), ui.t(if searching { "nothing.hint" } else { "clip.none.hint" }));
@@ -945,6 +1173,7 @@ fn clipboard(ui: &mut Ui, m: &mut Model, mut q: R) {
             if !ui.visible(c) {
                 continue;
             }
+            let Some(e) = m.clips.items.iter().find(|x| x.id == *e).cloned() else { continue };
             let n = e.id as usize;
             let text = e.content.preview();
             if ui.hit(id("clip", n), c, &text, 9.0) {

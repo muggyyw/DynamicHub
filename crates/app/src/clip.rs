@@ -1,7 +1,7 @@
 //! Clipboard access and encrypted history files.
-use crate::{shell, win::*};
+use crate::{disk, shell, win::*};
 use hub_core::{clipboard::*, store};
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::Mutex};
 use windows::{
     core::*,
     Win32::{
@@ -171,7 +171,11 @@ pub fn write(h: HWND, c: &Content, id: u64) -> bool {
     let data = match c {
         Content::Text(t) => (CF_UNICODETEXT, t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()),
         Content::Files(f) => (CF_HDROP, hdrop(f)),
-        Content::Image { .. } => match load_image(id) {
+        Content::Image { .. } => match load_image(id).or_else(|| {
+            // Copied a moment ago: it may still be on its way to the disk.
+            disk::flush();
+            load_image(id)
+        }) {
             Some(b) => (CF_DIB, b),
             None => return false,
         },
@@ -196,18 +200,40 @@ pub fn load() -> History {
     }
     h
 }
-pub fn save(h: &History) {
-    if let Some(b) = serde_json::to_vec(h).ok().and_then(|b| shell::protect(&b)) {
-        if store::write_atomic(&index(), &b).is_err() {
-            log("clipboard", "history could not be saved");
-        }
+/// The newest history that is not written yet, and how many times to write it.
+static NEXT: Mutex<Option<(History, u8)>> = Mutex::new(None);
+
+fn put(h: &History, times: u8) {
+    let Ok(mut n) = NEXT.lock() else { return };
+    let waiting = n.take();
+    let times = times.max(waiting.as_ref().map_or(0, |w| w.1));
+    *n = Some((h.clone(), times));
+    // Work that is already queued picks up the newer one.
+    if waiting.is_none() {
+        disk::later(|| {
+            let Some((h, times)) = NEXT.lock().ok().and_then(|mut n| n.take()) else { return };
+            let Some(b) = serde_json::to_vec(&h).ok().and_then(|b| shell::protect(&b)) else { return };
+            for _ in 0..times {
+                if store::write_atomic(&index(), &b).is_err() {
+                    log("clipboard", "history could not be saved");
+                }
+            }
+        });
     }
 }
-pub fn save_image(id: u64, dib: &[u8]) -> bool {
+pub fn save(h: &History) {
+    put(h, 1);
+}
+pub fn save_image(id: u64, dib: Vec<u8>) {
     let p = image_path(id);
-    shell::protect(dib).is_some_and(|b| {
-        p.parent().is_some_and(|d| fs::create_dir_all(d).is_ok()) && fs::write(&p, b).is_ok()
-    })
+    disk::later(move || {
+        let ok = shell::protect(&dib).is_some_and(|b| {
+            p.parent().is_some_and(|d| fs::create_dir_all(d).is_ok()) && fs::write(&p, b).is_ok()
+        });
+        if !ok {
+            log("clipboard", "picture could not be saved");
+        }
+    });
 }
 fn load_image(id: u64) -> Option<Vec<u8>> {
     shell::unprotect(&fs::read(image_path(id)).ok()?)
@@ -216,15 +242,19 @@ pub fn thumbnail(id: u64) -> Option<crate::gfx::Img> {
     shell::dib_thumbnail(&load_image(id)?, 96).map(|t| t.2)
 }
 pub fn delete_image(id: u64) {
-    let _ = fs::remove_file(image_path(id));
+    disk::later(move || drop(fs::remove_file(image_path(id))));
 }
 /// Deletes everything, including backups and orphaned pictures.
 pub fn wipe() {
-    store::remove(&index());
-    let _ = fs::remove_dir_all(file("clips"));
+    if let Ok(mut n) = NEXT.lock() {
+        *n = None;
+    }
+    disk::later(|| {
+        store::remove(&index());
+        let _ = fs::remove_dir_all(file("clips"));
+    });
 }
 /// Rewrites the backup too, so removed entries do not survive in it.
 pub fn save_after_delete(h: &History) {
-    save(h);
-    save(h);
+    put(h, 2);
 }

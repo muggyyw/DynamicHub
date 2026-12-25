@@ -396,6 +396,50 @@ Check 'Pictures in the middle of an animation (half speed)' {
   Key $ESC; foreach ($k in 1..3) { Shot "72-closing-$k" }; Configure @{ speed = 1.0 }
 }
 
+# ---------------------------------------------------------------- dragging the capsule
+function Saved { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
+function Pull($x, $y, $shot) {
+  $r = Rect (Hub); $fx = ($r.L + $r.R) / 2; $fy = ($r.T + $r.B) / 2
+  [void][N]::SetCursorPos($fx, $fy); Start-Sleep -Milliseconds 150; [N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60
+  try {
+    foreach ($k in 1..25) { [void][N]::SetCursorPos($fx + ($x - $fx) * $k / 25, $fy + ($y - $fy) * $k / 25); Start-Sleep -Milliseconds 16; if ($shot -and $k -eq 12) { Shot "$shot-moving" } }
+    Start-Sleep -Milliseconds 500; if ($shot) { Shot "$shot-held" }
+  } finally { [N]::mouse_event(4, 0, 0, 0, 0) }
+  Start-Sleep -Milliseconds 300; Away; Start-Sleep -Milliseconds 1200; if ($shot) { Shot $shot }
+}
+function Upright($side) {
+  $r = Rect (Hub); $w = $r.R - $r.L; $h = $r.B - $r.T; $t = "${w}x$h at $($r.L),$($r.T)"
+  Assert ($h -gt $w) "not upright: $t"
+  $gap = if ($side -eq 'left') { $r.L } else { $b.Width - $r.R }
+  Assert ($gap -ge 0 -and $gap -le 24) "not at the edge: $t"; $t
+}
+foreach ($side in 'left', 'right') {
+  Check "Capsule dragged to the $side edge stands upright" {
+    Pull $(if ($side -eq 'left') { 2 } else { $b.Width - 3 }) ([int]($b.Height * 0.4)) "75-$side"; Upright $side
+    $r = Rect (Hub); $c = ($r.T + $r.B) / 2; Assert ([math]::Abs($c - $b.Height * 0.4) -le 30) "middle at $c"
+    Assert ((Saved).dock -eq $side) "stored: $((Saved).dock)"
+  }
+  Check "Panel opens inwards from the $side edge" {
+    $r = Rect (Hub); Click (($r.L + $r.R) / 2) (($r.T + $r.B) / 2); Start-Sleep 1; Shot "76-$side-panel"
+    $r = Rect (Hub); $w = $r.R - $r.L; Assert ($w -gt 250) "width $w"; Assert ($r.L -ge 0 -and $r.R -le $b.Width) 'outside the screen'
+    CloseHub; Away; Start-Sleep -Milliseconds 500; Upright $side
+  }
+}
+Check 'Upright capsule survives a restart' { Quit; Launch; Away; Start-Sleep -Milliseconds 500; Upright 'right' }
+Check 'Upright capsule with a running timer' {
+  Panel 'Timers'; Press (Hub) '15 min'; CloseHub; Away; Start-Sleep -Milliseconds 700; Shot '77-timer-upright'; Upright 'right'
+  $r = Rect (Hub); Click (($r.L + $r.R) / 2) ($r.T + 24); Start-Sleep 1; Shot '77-timer-expanded'; Away; Start-Sleep 2
+  Panel 'Timers'; Press (Hub) 'Delete'; CloseHub
+}
+Check 'Position page' { Quit; Launch @('--settings'); Press (SettingsWindow) 'Position'; Start-Sleep -Milliseconds 600; Shot '78-position-page'; [void](Need (SettingsWindow) 'Position along the edge'); Quit; Launch; Away }
+Check 'Dragged back to the top it lies down where it is dropped' {
+  Pull ([int]($b.Width * 0.3)) 20 '79-top'; $r = Rect (Hub); $c = ($r.L + $r.R) / 2; $t = "$($r.R - $r.L)x$($r.B - $r.T), middle $c"
+  Assert ($r.R - $r.L -gt $r.B - $r.T) "still upright: $t"; Assert ([math]::Abs($c - $b.Width * 0.3) -le 30) $t; Assert ($r.T -le 24) "top $($r.T)"
+  Pull ([int]($b.Width / 2 + 6)) 20; $r = Rect (Hub); $c = ($r.L + $r.R) / 2; Assert ([math]::Abs($c - $b.Width / 2) -le 1) "did not snap to the middle: $c"
+  "$t; near the middle it snaps to $c"
+}
+Meter 'Idle after dragging (10 s)' 10
+
 # ---------------------------------------------------------------- upgrade, uninstall
 function Texts($h) { $A::FromHandle($h).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } }
 function Dialog($p) { Until { $p.Refresh(); $p.MainWindowHandle -ne [IntPtr]::Zero } 10000 | Out-Null; $p.MainWindowHandle }

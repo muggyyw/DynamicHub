@@ -45,8 +45,10 @@ fn run(bus: &Bus, rx: &Receiver<Msg>) {
     let mut every: Option<Duration> = None;
     let mut sampler: Option<Sampler> = None;
     let mut wmi: Option<IWbemServices> = None;
+    let mut waiting = std::collections::VecDeque::new();
     loop {
         let m = match every {
+            _ if !waiting.is_empty() => waiting.pop_front().ok_or(RecvTimeoutError::Timeout),
             None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(d) => rx.recv_timeout(d),
         };
@@ -74,20 +76,14 @@ fn run(bus: &Bus, rx: &Receiver<Msg>) {
             }
             Ok(Msg::Brightness(mut v)) => {
                 // Dragging produces many values; only the newest matters.
-                let mut rest = Vec::new();
                 for m in rx.try_iter() {
                     match m {
                         Msg::Brightness(n) => v = n,
-                        o => rest.push(o),
+                        o => waiting.push_back(o),
                     }
                 }
                 if let Some(w) = &wmi {
                     set_brightness(w, v).report("system", "brightness");
-                }
-                for m in rest {
-                    if let Msg::Sample(ms) = m {
-                        every = ms.map(|m| Duration::from_millis(m as u64));
-                    }
                 }
                 continue;
             }
@@ -230,7 +226,7 @@ impl Sampler {
     fn read(&mut self) -> Sample {
         let mut s = Sample::default();
         let c = cpu_times();
-        let (idle, total) = (c.0 - self.cpu.0, c.1 - self.cpu.1);
+        let (idle, total) = (c.0.saturating_sub(self.cpu.0), c.1.saturating_sub(self.cpu.1));
         if total > 0 {
             s.cpu = (1.0 - idle as f32 / total as f32).clamp(0.0, 1.0);
         }

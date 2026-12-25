@@ -1,7 +1,7 @@
 //! Global media sessions (Spotify, browsers, players) through the documented WinRT API.
 use crate::model::Event;
 use crate::{model::*, shell, win::*};
-use std::{collections::HashMap, sync::mpsc::*, time::Duration};
+use std::{collections::HashMap, sync::{atomic::{AtomicBool, Ordering}, mpsc::*, Arc}, time::{Duration, Instant}};
 use windows::{
     core::*,
     Foundation::TypedEventHandler,
@@ -14,12 +14,22 @@ type Manager = GlobalSystemMediaTransportControlsSessionManager;
 type Sess = GlobalSystemMediaTransportControlsSession;
 type Status = GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
+const RETRY: Duration = Duration::from_secs(10);
+
 pub fn start(bus: Bus) -> SyncSender<MediaCmd> {
     let (tx, rx) = sync_channel(64);
     let wake = tx.clone();
     spawn("media", move || {
-        if let Err(e) = run(&bus, &rx, &wake) {
+        // Right after signing in, or while it restarts, the Windows service does not answer.
+        while let Err(e) = run(&bus, &rx, &wake) {
             log("media", format_args!("sessions unavailable: 0x{:08X}", e.code().0));
+            bus.send(Event::Media(Default::default()));
+            let until = Instant::now() + RETRY;
+            while let Some(left) = until.checked_duration_since(Instant::now()) {
+                if matches!(rx.recv_timeout(left), Ok(MediaCmd::Stop) | Err(RecvTimeoutError::Disconnected)) {
+                    return;
+                }
+            }
         }
     });
     tx
@@ -37,31 +47,35 @@ fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Resul
     let p = ping(wake);
     m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| { p(); Ok(()) }))?;
 
-    let mut watched: Vec<(Sess, [i64; 3])> = Vec::new();
+    let mut watched: Vec<Watched> = Vec::new();
+    // Players announce a new title first and its cover a moment later, both this way.
+    let fresh = Arc::new(AtomicBool::new(false));
+    let mut last_peak = 0.0;
     let mut art: HashMap<String, (String, Option<crate::gfx::Img>)> = HashMap::new();
     let mut chosen: Option<String> = None;
     let mut meter: Option<IAudioMeterInformation> = None;
     let mut visual = false;
+    let mut quiet = 0u32;
     let mut dirty = true;
     loop {
         if dirty {
-            for (s, t) in watched.drain(..) {
-                let _ = s.RemoveMediaPropertiesChanged(t[0]);
-                let _ = s.RemovePlaybackInfoChanged(t[1]);
-                let _ = s.RemoveTimelinePropertiesChanged(t[2]);
-            }
             let list: Vec<Sess> = m.GetSessions()?.into_iter().collect();
-            for s in &list {
-                let (a, b, c) = (ping(wake), ping(wake), ping(wake));
-                let t = [
-                    s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| { a(); Ok(()) }))?,
-                    s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| { b(); Ok(()) }))?,
-                    s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| { c(); Ok(()) }))?,
-                ];
-                watched.push((s.clone(), t));
+            // Players report their position all the time: only subscribe when the list changed.
+            if !watched.iter().map(|w| &w.0).eq(list.iter()) {
+                watched.clear();
+                watched.extend(list.iter().map(|s| {
+                    let (a, b, c, f) = (ping(wake), ping(wake), ping(wake), fresh.clone());
+                    // One that closes right now is gone from the next list; the others go on.
+                    Watched(s.clone(), [
+                        s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| { f.store(true, Ordering::Release); a(); Ok(()) })).ok(),
+                        s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| { b(); Ok(()) })).ok(),
+                        s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| { c(); Ok(()) })).ok(),
+                    ])
+                }));
             }
+            let again = fresh.swap(false, Ordering::AcqRel);
             let sys = m.GetCurrentSession().ok().and_then(|s| s.SourceAppUserModelId().ok()).map(|s| s.to_string());
-            let sessions: Vec<Session> = list.iter().filter_map(|s| read(s, &mut art).ok()).collect();
+            let sessions: Vec<Session> = list.iter().filter_map(|s| read(s, &mut art, again).ok()).collect();
             art.retain(|k, _| sessions.iter().any(|s| s.id == *k));
             let find = |id: &Option<String>| id.as_ref().and_then(|id| sessions.iter().position(|s| s.id == *id));
             if find(&chosen).is_none() {
@@ -83,7 +97,14 @@ fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Resul
                     }
                     // Only the peak level is read. No audio is captured.
                     match meter.as_ref().map(|m| unsafe { m.GetPeakValue() }) {
-                        Some(Ok(v)) => bus.send(Event::Peak(v)),
+                        // Silence needs to be drawn only until the last bar is flat.
+                        Some(Ok(v)) => {
+                            quiet = if v == 0.0 && last_peak == 0.0 { quiet + 1 } else { 0 };
+                            last_peak = v;
+                            if quiet < 16 {
+                                bus.send(Event::Peak(v));
+                            }
+                        }
                         _ => {
                             meter = None;
                             std::thread::sleep(Duration::from_millis(500));
@@ -105,11 +126,6 @@ fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Resul
         batch.extend(rx.try_iter());
         for c in batch {
             if matches!(c, MediaCmd::Stop) {
-                for (s, t) in watched.drain(..) {
-                    let _ = s.RemoveMediaPropertiesChanged(t[0]);
-                    let _ = s.RemovePlaybackInfoChanged(t[1]);
-                    let _ = s.RemoveTimelinePropertiesChanged(t[2]);
-                }
                 return Ok(());
             }
             let cur = chosen
@@ -122,7 +138,7 @@ fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Resul
                 });
             let r = match (c, cur) {
                 (MediaCmd::Refresh, _) => { dirty = true; Ok(true) }
-                (MediaCmd::Visualize(v), _) => { visual = v; meter = None; Ok(true) }
+                (MediaCmd::Visualize(v), _) => { visual = v; quiet = 0; meter = None; Ok(true) }
                 (MediaCmd::Select(id), _) => { chosen = Some(id); dirty = true; Ok(true) }
                 (MediaCmd::Stop, _) | (_, None) => Ok(true),
                 (MediaCmd::Toggle, Some(s)) => s.TryTogglePlayPauseAsync().and_then(|o| o.join()),
@@ -134,6 +150,17 @@ fn run(bus: &Bus, rx: &Receiver<MediaCmd>, wake: &SyncSender<MediaCmd>) -> Resul
                 log("media", "the player declined a command");
             }
         }
+    }
+}
+
+/// A session with its subscriptions, which end together.
+struct Watched(Sess, [Option<i64>; 3]);
+impl Drop for Watched {
+    fn drop(&mut self) {
+        let (s, t) = (&self.0, &self.1);
+        let _ = t[0].map(|t| s.RemoveMediaPropertiesChanged(t));
+        let _ = t[1].map(|t| s.RemovePlaybackInfoChanged(t));
+        let _ = t[2].map(|t| s.RemoveTimelinePropertiesChanged(t));
     }
 }
 
@@ -151,7 +178,7 @@ fn open_meter() -> Result<IAudioMeterInformation> {
     }
 }
 
-fn read(s: &Sess, art: &mut HashMap<String, (String, Option<crate::gfx::Img>)>) -> Result<Session> {
+fn read(s: &Sess, art: &mut HashMap<String, (String, Option<crate::gfx::Img>)>, again: bool) -> Result<Session> {
     let id = s.SourceAppUserModelId()?.to_string();
     let p = s.TryGetMediaPropertiesAsync()?.join()?;
     let info = s.GetPlaybackInfo()?;
@@ -160,9 +187,12 @@ fn read(s: &Sess, art: &mut HashMap<String, (String, Option<crate::gfx::Img>)>) 
     let (title, artist) = (p.Title()?.to_string(), p.Artist()?.to_string());
     let key = format!("{title}\n{artist}");
     let image = match art.get(&id) {
-        Some((k, i)) if *k == key && i.is_some() => i.clone(),
-        _ => {
+        Some((k, i)) if *k == key && i.is_some() && !again => i.clone(),
+        old => {
             let i = p.Thumbnail().ok().and_then(|t| thumbnail(&t).ok());
+            // The same picture stays the same object, with everything derived from it.
+            let same = old.and_then(|o| o.1.as_ref()).filter(|o| i.as_ref().is_some_and(|i| i.px == o.px)).cloned();
+            let i = same.or(i);
             art.insert(id.clone(), (key, i.clone()));
             i
         }

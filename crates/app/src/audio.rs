@@ -3,7 +3,7 @@
 //! the Windows sound page for that instead of relying on undocumented interfaces.
 use crate::model::Event;
 use crate::{model::*, shell, win::*};
-use std::{sync::mpsc::*, time::Duration};
+use std::{sync::mpsc::*, time::{Duration, Instant}};
 use windows::{
     core::*,
     Win32::{
@@ -13,6 +13,8 @@ use windows::{
         System::Com::*,
     },
 };
+
+const RETRY: Duration = Duration::from_secs(10);
 
 enum Msg {
     Cmd(AudioCmd),
@@ -89,8 +91,15 @@ pub fn start(bus: Bus) -> Handle {
     let (tx, rx) = sync_channel(128);
     let t = Tx(tx.clone());
     spawn("audio", move || {
-        if let Err(e) = run(&bus, &rx, t) {
+        // Right after signing in the sound service may not be up yet.
+        while let Err(e) = run(&bus, &rx, t.clone()) {
             log("audio", format_args!("service unavailable: 0x{:08X}", e.code().0));
+            let until = Instant::now() + RETRY;
+            while let Some(left) = until.checked_duration_since(Instant::now()) {
+                if matches!(rx.recv_timeout(left), Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected)) {
+                    return;
+                }
+            }
         }
     });
     Handle(tx)
@@ -287,7 +296,7 @@ fn run(bus: &Bus, rx: &Receiver<Msg>, tx: Tx) -> Result<()> {
             bus.send(Event::Audio(s, change));
         }
     }
-    unsafe { e.UnregisterEndpointNotificationCallback(&dev)? };
+    let _ = unsafe { e.UnregisterEndpointNotificationCallback(&dev) };
     Ok(())
 }
 

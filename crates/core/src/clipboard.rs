@@ -34,6 +34,9 @@ impl Content {
     pub fn preview(&self) -> String {
         match self {
             Self::Text(t) => {
+                // Enough for one line; texts can be hundreds of kilobytes long.
+                let t = t.trim_start();
+                let t = t.char_indices().nth(2000).map_or(t, |(i, _)| &t[..i]);
                 let mut s: String = t.split_whitespace().take(40).collect::<Vec<_>>().join(" ");
                 if let Some((i, _)) = s.char_indices().nth(160) {
                     s.truncate(i);
@@ -62,6 +65,9 @@ pub struct History {
     /// Newest first.
     pub items: Vec<Entry>,
     next_id: u64,
+    /// Grows with every change, so results derived from the entries can be kept.
+    #[serde(skip)]
+    rev: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,6 +95,7 @@ impl History {
         if !ok {
             return Added::Rejected;
         }
+        self.rev += 1;
         if let Some(i) = self.items.iter().position(|e| e.content == content) {
             let mut e = self.items.remove(i);
             e.at = now;
@@ -116,16 +123,23 @@ impl History {
             }
             keep
         });
+        self.rev += !gone.is_empty() as u64;
         gone
     }
 
     pub fn remove(&mut self, id: u64) {
         self.items.retain(|e| e.id != id);
+        self.rev += 1;
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev
     }
 
     pub fn toggle_pin(&mut self, id: u64) {
         if let Some(e) = self.items.iter_mut().find(|e| e.id == id) {
             e.pinned = !e.pinned;
+            self.rev += 1;
         }
     }
 

@@ -2,7 +2,7 @@
 //! the hub is small and mostly still, so this costs no GPU device, no swap chain and
 //! no driver memory, and the layered window gets exact per-pixel hit testing for free.
 use hub_core::theme::Color;
-use std::{cell::RefCell, collections::HashMap, ffi::c_void, sync::{atomic::{AtomicU64, Ordering}, Arc}};
+use std::{cell::RefCell, collections::HashMap, ffi::c_void, sync::{atomic::{AtomicU64, Ordering}, Arc, OnceLock}};
 use hub_core::arc::svg_arc;
 use windows::{
     core::*,
@@ -64,6 +64,7 @@ pub struct Image {
     pub w: u32,
     pub h: u32,
     pub px: Vec<u8>,
+    accent: OnceLock<Option<Color>>,
 }
 
 pub type Img = Arc<Image>;
@@ -72,11 +73,15 @@ impl Image {
     pub fn new(w: u32, h: u32, px: Vec<u8>) -> Img {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         debug_assert_eq!(px.len(), (w * h * 4) as usize);
-        Arc::new(Self { id: NEXT.fetch_add(1, Ordering::Relaxed), w, h, px })
+        Arc::new(Self { id: NEXT.fetch_add(1, Ordering::Relaxed), w, h, px, accent: OnceLock::new() })
     }
 
     /// A calm accent taken from the artwork, or `None` when it is colourless.
+    /// Looked for once: it is asked for in every frame.
     pub fn accent(&self) -> Option<Color> {
+        *self.accent.get_or_init(|| self.find_accent())
+    }
+    fn find_accent(&self) -> Option<Color> {
         let (mut sum, mut weight) = ([0f32; 3], 0f32);
         for p in self.px.chunks_exact(4).step_by(7) {
             let c = [p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0];

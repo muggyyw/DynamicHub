@@ -1,5 +1,5 @@
 //! User settings: schema, limits, migration.
-use crate::{hotkey::Hotkey, sound::Sound, position::{Align, MonitorChoice}, store::{self, Loaded},
+use crate::{hotkey::Hotkey, sound::Sound, position::{Align, Dock, MonitorChoice, Spot}, store::{self, Loaded},
     theme::{Appearance, Color}, widgets::{self, WidgetId, WidgetPref}};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -90,6 +90,9 @@ pub struct Settings {
     pub last_tab: Option<WidgetId>,
     // Position
     pub monitor: MonitorChoice,
+    pub dock: Dock,
+    /// Middle of the hub along a side, as a share of the height.
+    pub along: f32,
     pub align: Align,
     pub offset_x: i32,
     pub offset_y: i32,
@@ -159,6 +162,8 @@ impl Default for Settings {
             idle: IdleContent::LastTab,
             last_tab: None,
             monitor: MonitorChoice::Primary,
+            dock: Dock::Top,
+            along: 0.5,
             align: Align::Center,
             offset_x: 0,
             offset_y: 8,
@@ -225,6 +230,13 @@ impl Settings {
         store::load_with(path, Self::from_json)
     }
 
+    pub fn spot(&self) -> Spot {
+        Spot { dock: self.dock, align: self.align, dx: self.offset_x, along: self.along, gap: self.offset_y }
+    }
+    pub fn set_spot(&mut self, s: Spot) {
+        (self.dock, self.align, self.offset_x, self.along, self.offset_y) = (s.dock, s.align, s.dx, s.along, s.gap);
+    }
+
     pub fn sanitize(&mut self) {
         let d = Self::default();
         self.schema = SCHEMA;
@@ -239,6 +251,7 @@ impl Settings {
         clampf(&mut self.shadow, 0.0, 1.0, 0.6);
         clampf(&mut self.sound_volume, 0.0, 1.0, 0.5);
         clampf(&mut self.speed, 0.5, 2.0, 1.0);
+        clampf(&mut self.along, 0.0, 1.0, 0.5);
         self.offset_x = self.offset_x.clamp(-4000, 4000);
         self.offset_y = self.offset_y.clamp(0, 400);
         self.expire_secs = self.expire_secs.clamp(2, 30);

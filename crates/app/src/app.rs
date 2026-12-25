@@ -1,10 +1,10 @@
 //! The application: windows, message loop, and the wiring between integrations,
 //! state machine and interface.
 use crate::model::Event;
-use crate::{audio, clip, drop::{self, DropEvent}, gfx::*, jobs, media, model::*, notif, panels, quiet, settings, shell::{self, Pick}, sound, system, uia, ui::*, win::{self, *}};
+use crate::{audio, clip, disk, drop::{self, DropEvent}, gfx::*, jobs, media, model::*, notif, panels, quiet, settings, shell::{self, Pick}, sound, system, uia, ui::*, win::{self, *}};
 use hub_core::{
     activity::Activity, anim::{Motion, Spring}, brand, clipboard::{Added, Content, Limits}, config::*, format as f, hotkey::Hotkey,
-    i18n::Lang, machine::{HubState, Input}, position::{self, MonitorChoice}, store, theme::{Color, Theme}, timers::{Kind, Timers},
+    i18n::Lang, machine::{HubState, Input}, position::{self, Dock, MonitorChoice}, store, theme::{Color, Theme}, timers::{Kind, Timers},
     transfer::{Collision, Job, Op, Rate}, widgets::WidgetId,
 };
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::{atomic::{AtomicBool, AtomicIsize, Ordering}, mpsc::{Receiver, SyncSender}, Arc}, time::Instant};
@@ -28,9 +28,12 @@ const TRAY_KEYSELECT: u32 = WM_USER + 1;
 const T_WAKE: usize = 1;
 const T_FULL: usize = 2;
 const T_PLACE: usize = 3;
+const T_FRAME: usize = 4;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// The message the main loop is handling.
+    static CURRENT: std::cell::Cell<(isize, u32)> = const { std::cell::Cell::new((0, 0)) };
 }
 type Later = Box<dyn FnOnce()>;
 
@@ -45,6 +48,17 @@ fn with<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
             None => return out,
         }
     }
+}
+
+/// The capsule while the mouse holds it.
+struct Drag {
+    /// Where it was grabbed, as a share of its size.
+    hold: (f32, f32),
+    /// Logical distance from the left and right at which it takes to that side.
+    reach: (f32, f32),
+    dock: Dock,
+    /// Pointer in the last frame.
+    at: POINT,
 }
 
 struct Hub {
@@ -69,6 +83,13 @@ struct Hub {
     first: Option<Instant>,
     /// Refresh rate of the display the capsule is on.
     hz: u32,
+    drag: Option<Drag>,
+    /// Middle of the capsule on the screen, as last shown and without `slip`.
+    mid: (i32, i32),
+    /// Distance still to travel after being let go or turned, in pixels.
+    slip: [Spring; 2],
+    /// The place changed: travel there instead of jumping.
+    glide: bool,
 }
 
 struct SettingsWin {
@@ -122,6 +143,10 @@ struct App {
     high_surrogate: Option<u16>,
     trace: bool,
     low_warned: bool,
+    /// The panel opened by itself, without taking the keyboard, and closes by itself.
+    unasked: bool,
+    /// A shelf file may be left from when keeping it was switched on.
+    shelf_file: bool,
     later: VecDeque<Later>,
 }
 
@@ -169,7 +194,9 @@ pub fn run() -> Result<()> {
                     return Ok(());
                 }
                 let _ = TranslateMessage(&msg);
+                CURRENT.set((msg.hwnd.0 as isize, msg.message));
                 DispatchMessageW(&msg);
+                CURRENT.set((0, 0));
             }
             let began = Instant::now();
             if with(|a| a.frame()).unwrap_or(false) {
@@ -237,6 +264,11 @@ unsafe extern "system" fn hub_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
         }
     }
     let r = with(|a| a.hub_msg(h, msg, w, l));
+    // Dialogs, menus and moving a window run loops of their own, which know nothing of
+    // our frames. The hub keeps living meanwhile.
+    if matches!(msg, WM_BUS | WM_TIMER) && CURRENT.get() != (h.0 as isize, msg) && with(|a| a.frame()).unwrap_or(false) {
+        SetTimer(Some(h), T_FRAME, 10, None);
+    }
     match r {
         Some(Some(r)) => r,
         None if matches!(msg, WM_BUS | WM_TIMER | WM_HOTKEY | WM_CLIPBOARDUPDATE | WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_FULLSCREEN) => {
@@ -284,6 +316,8 @@ impl App {
             for (c, p) in [(HUB_CLASS, hub_proc as unsafe extern "system" fn(_, _, _, _) -> _), (SHADOW_CLASS, plain_proc), (SETTINGS_CLASS, settings_proc)] {
                 let wc = WNDCLASSEXW {
                     cbSize: size_of::<WNDCLASSEXW>() as u32,
+                    // Redrawn as a whole while the user pulls at its frame.
+                    style: if c == SETTINGS_CLASS { CS_HREDRAW | CS_VREDRAW } else { Default::default() },
                     lpfnWndProc: Some(p),
                     hInstance: hinst(),
                     hIcon: LoadIconW(Some(hinst()), PCWSTR(1 as _)).unwrap_or_default(),
@@ -307,6 +341,7 @@ impl App {
                 th,
                 h24: true,
                 hub: Default::default(),
+                dock: s.dock,
                 acts: Default::default(),
                 notices: Default::default(),
                 media: Default::default(),
@@ -320,6 +355,7 @@ impl App {
                 toasts: vec![],
                 timers: store::load::<Timers>(&file("timers.json")).0,
                 clips: Default::default(),
+                found: None,
                 thumbs: Default::default(),
                 shelf: if s.shelf_persist { store::load(&file("shelf.json")).0 } else { Default::default() },
                 transfers: vec![],
@@ -355,6 +391,10 @@ impl App {
                 frames: (0, 0.0, 0.0),
                 first: None,
                 hz: 60,
+                drag: None,
+                mid: (0, 0),
+                slip: [Spring::new(0.0); 2],
+                glide: false,
             };
             Ok(Self {
                 g,
@@ -391,6 +431,8 @@ impl App {
                 high_surrogate: None,
                 trace: args.iter().any(|a| a == "--trace-frames"),
                 low_warned: false,
+                unasked: false,
+                shelf_file: true,
                 notif_asked: false,
                 notif_wanted: false,
                 later: Default::default(),
@@ -405,7 +447,7 @@ impl App {
             let _ = RegisterPowerSettingNotification(h, &GUID_POWER_SAVING_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         }
         self.hidden = self.m.s.start_hidden && at_login;
-        self.m.shelf.refresh();
+        self.probe_shelf();
         let jobs: Vec<Job> = store::load(&file("transfers.json")).0;
         self.next_job = jobs.iter().map(|j| j.id).max().unwrap_or(0) + 1;
         self.m.transfers = jobs.into_iter().map(|job| Transfer { job, state: JobState::Interrupted, cancel: Default::default() }).collect();
@@ -523,9 +565,16 @@ impl App {
             self.close_panel();
         }
         self.apply_hotkeys();
-        self.apply_tray();
-        if !self.m.s.shelf_persist {
-            store::remove(&file("shelf.json"));
+        // Explorer answers slowly, and this runs for every step of every slider.
+        if self.tray != self.m.s.tray_icon {
+            self.apply_tray();
+        }
+        if self.m.s.shelf_persist {
+            if !std::mem::replace(&mut self.shelf_file, true) {
+                self.save("shelf");
+            }
+        } else if std::mem::take(&mut self.shelf_file) {
+            disk::later(|| store::remove(&file("shelf.json")));
         }
         self.sync();
     }
@@ -767,7 +816,7 @@ impl App {
         }
         if self.notice_until.is_some_and(|u| u <= t) {
             // Reading takes as long as it takes: hold while the pointer is on it.
-            if self.hub.ui.mouse.is_some() && self.hub.state == HubState::Notification {
+            if self.hub.drag.is_some() || self.hub.ui.mouse.is_some() && self.hub.state == HubState::Notification {
                 self.notice_until = Some(t + 1000);
             } else {
                 self.m.notices.pop_front();
@@ -776,8 +825,12 @@ impl App {
         }
         if self.collapse_at.is_some_and(|c| c <= t) {
             self.collapse_at = None;
-            if self.hub.ui.mouse.is_none() && self.m.hub.panel().is_none() {
-                self.m.hub.input(Input::CloseAll);
+            if self.hub.ui.mouse.is_none() {
+                if self.m.hub.panel().is_none() {
+                    self.m.hub.input(Input::CloseAll);
+                } else if self.unasked {
+                    self.close_panel();
+                }
             }
         }
         if self.hover_at.is_some_and(|c| c <= t) {
@@ -790,24 +843,21 @@ impl App {
         self.redraw();
     }
 
-    fn save(&mut self, what: &str) {
+    fn save(&mut self, what: &'static str) {
         let m = &self.m;
-        let r = match what {
+        match what {
             "settings" => {
                 self.save_at = None;
-                store::save(&file("settings.json"), &m.s)
+                disk::save(file("settings.json"), what, &m.s)
             }
-            "timers" => store::save(&file("timers.json"), &m.timers),
-            "reminders" => store::save(&file("reminders.json"), &m.reminders),
-            "shelf" if m.s.shelf_persist => store::save(&file("shelf.json"), &m.shelf),
+            "timers" => disk::save(file("timers.json"), what, &m.timers),
+            "reminders" => disk::save(file("reminders.json"), what, &m.reminders),
+            "shelf" if m.s.shelf_persist => disk::save(file("shelf.json"), what, &m.shelf),
             "transfers" => {
                 let j: Vec<&Job> = m.transfers.iter().filter(|t| !matches!(t.state, JobState::Done(_))).map(|t| &t.job).collect();
-                store::save(&file("transfers.json"), &j)
+                disk::save(file("transfers.json"), what, &j)
             }
-            _ => Ok(()),
-        };
-        if let Err(e) = r {
-            log("storage", format_args!("{what} could not be saved: {}", e.kind()));
+            _ => {}
         }
     }
 
@@ -910,7 +960,7 @@ impl App {
                     self.own(if ok { "check" } else { "triangle-alert" }, title, body, Some(WidgetId::Transfers), false);
                 }
                 if self.m.transfers[i].job.op == Op::Move {
-                    self.m.shelf.refresh();
+                    self.probe_shelf();
                 }
                 self.m.transfers[i].state = JobState::Done(o);
                 self.save("transfers");
@@ -944,6 +994,7 @@ impl App {
                     self.own(icon, s, d, None, false);
                 }
             }
+            Event::Shelf(v) => v.into_iter().for_each(|(p, i)| self.m.shelf.learn(&p, i)),
             Event::LaunchFailed(n) => {
                 let s = self.m.t("launch.failed").replace("{}", &n);
                 self.own("triangle-alert", s, String::new(), None, true);
@@ -1025,11 +1076,7 @@ impl App {
         if let Added::New(id) = self.m.clips.add(c.content, c.app, unix()) {
             if let Some((dib, thumb)) = c.image {
                 self.m.thumbs.insert(id, Some(thumb));
-                spawn("clipboard", move || {
-                    if !clip::save_image(id, &dib) {
-                        log("clipboard", "picture could not be saved");
-                    }
-                });
+                clip::save_image(id, dib);
             }
         }
         self.prune_clips();
@@ -1055,9 +1102,20 @@ impl App {
                 self.save("shelf");
                 self.sync();
                 self.open_quietly(WidgetId::Shelf);
+                self.unasked = true;
+                self.collapse_at = Some(now() + 8000);
             }
         }
         self.redraw();
+    }
+
+    /// Looks for the files on the shelf without waiting for slow or absent drives.
+    fn probe_shelf(&self) {
+        let paths: Vec<String> = self.m.shelf.items.iter().map(|i| i.path.clone()).collect();
+        if !paths.is_empty() {
+            let bus = self.bus.clone();
+            spawn("shelf", move || bus.send(Event::Shelf(paths.into_iter().map(|p| { let i = hub_core::shelf::probe(&p); (p, i) }).collect())));
+        }
     }
 
     // ----- opening and closing -----
@@ -1077,6 +1135,7 @@ impl App {
             return self.open_default_if_other(w);
         }
         self.open_quietly(w);
+        self.unasked = false;
         if self.m.s.last_tab != Some(w) {
             self.m.s.last_tab = Some(w);
             self.save_at = Some(now() + 500);
@@ -1124,7 +1183,7 @@ impl App {
             WidgetId::Quick => {
                 let _ = self.sys.try_send(system::Msg::Power);
             }
-            WidgetId::Shelf => self.m.shelf.refresh(),
+            WidgetId::Shelf => self.probe_shelf(),
             WidgetId::Clipboard => {
                 let ids: Vec<u64> = self.m.clips.items.iter().filter(|e| matches!(e.content, Content::Image { .. }) && !self.m.thumbs.contains_key(&e.id)).map(|e| e.id).collect();
                 if !ids.is_empty() {
@@ -1140,7 +1199,9 @@ impl App {
 
     fn close_panel(&mut self) {
         self.m.hub.input(Input::CloseAll);
+        self.unasked = false;
         self.m.forms.confirm = None;
+        self.m.found = None;
         self.m.forms.clip.clear();
         self.m.forms.app.clear();
         // The program list is only needed while the launcher is in use.
@@ -1317,7 +1378,7 @@ impl App {
                 let n = hub_core::shelf::file_name(&p);
                 shell::launch(&self.bus, p, String::new(), false, n);
             }
-            Cmd::ShelfReveal(p) => self.later.push_back(Box::new(move || shell::reveal(&p))),
+            Cmd::ShelfReveal(p) => shell::reveal(p),
             Cmd::ShelfCopyPaths => {
                 let t = self.m.shelf.items.iter().map(|i| i.path.as_str()).collect::<Vec<_>>().join("\r\n");
                 clip::write(self.hub.hwnd, &Content::Text(t), 0);
@@ -1332,7 +1393,7 @@ impl App {
                     drop::drag_out(&p);
                     with(|a| {
                         a.modal = false;
-                        a.m.shelf.refresh();
+                        a.probe_shelf();
                         a.redraw();
                     });
                 }));
@@ -1451,7 +1512,7 @@ impl App {
             Cmd::OpenLogs => {
                 log("app", "log folder opened");
                 let p = file("diagnostics.log").to_string_lossy().into_owned();
-                self.later.push_back(Box::new(move || shell::reveal(&p)));
+                shell::reveal(p);
             }
             Cmd::ClearData => {
                 clip::wipe();
@@ -1462,7 +1523,7 @@ impl App {
                 self.m.shelf.clear();
                 self.m.transfers.retain(|t| matches!(t.state, JobState::Running(..)));
                 for n in ["timers.json", "reminders.json", "shelf.json", "transfers.json", "diagnostics.log", "diagnostics.old.log"] {
-                    store::remove(&file(n));
+                    disk::later(move || store::remove(&file(n)));
                 }
                 self.sync();
             }
@@ -1501,6 +1562,7 @@ impl App {
         if self.save_at.is_some() {
             self.save("settings");
         }
+        disk::flush();
         if self.tray {
             let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &self.tray_data()) };
             self.tray = false;
@@ -1530,6 +1592,9 @@ impl App {
                     MOVE_PENDING.store(false, Ordering::Relaxed);
                     self.fullscreen();
                 }
+                T_FRAME => unsafe {
+                    let _ = KillTimer(Some(h), T_FRAME);
+                },
                 _ => {
                     unsafe {
                         let _ = KillTimer(Some(h), T_PLACE);
@@ -1600,9 +1665,24 @@ impl App {
                 self.tray = false;
                 self.apply_tray();
             }
+            WM_MOUSEMOVE if self.hub.drag.is_some() => {
+                if w.0 & MK_LBUTTON.0 as usize == 0 {
+                    // The release went to somebody else.
+                    self.drop_hub();
+                }
+                self.hub.dirty = true;
+            }
+            WM_LBUTTONUP if self.hub.drag.is_some() => {
+                self.drop_hub();
+                let _ = unsafe { ReleaseCapture() };
+            }
+            WM_CAPTURECHANGED if self.hub.drag.is_some() && l.0 != h.0 as isize => self.drop_hub(),
             WM_MOUSEMOVE => {
                 let first = self.hub.ui.mouse.is_none();
                 self.input(false, h, msg, w, l);
+                if w.0 & MK_LBUTTON.0 as usize != 0 && self.hub.ui.dragged.is_some_and(|d| ["idle", "main", "other", "expanded"].iter().any(|k| d == id(k, 0))) {
+                    self.grab_hub();
+                }
                 if first {
                     self.collapse_at = None;
                     if self.m.s.hover_expand && matches!(self.hub.state, HubState::Compact | HubState::Multiple) {
@@ -1616,8 +1696,17 @@ impl App {
                 self.hover_at = None;
                 if self.hub.state == HubState::Expanded {
                     self.collapse_at = Some(now() + 700);
+                } else if self.unasked {
+                    self.collapse_at = Some(now() + 4000);
                 }
                 self.hub.dirty = true;
+            }
+            WM_LBUTTONDOWN if self.unasked => {
+                // Now it is wanted: take the keyboard, so a click elsewhere closes it as usual.
+                if let Some(p) = self.m.hub.panel() {
+                    self.open(p);
+                }
+                self.input(false, h, msg, w, l);
             }
             WM_KEYDOWN if w.0 as u16 == VK_ESCAPE.0 => {
                 self.m.hub.input(Input::Back);
@@ -1662,10 +1751,10 @@ impl App {
                 let _ = unsafe { ReleaseCapture() };
                 *dirty = true;
             }
+            // After an ordinary release nothing is pressed any more; otherwise the press was taken away.
             WM_CAPTURECHANGED => {
-                if l.0 != 0 {
-                    ui.cancel_press();
-                }
+                ui.cancel_press();
+                *dirty = true;
             }
             WM_MOUSEWHEEL => {
                 let mut pt = POINT { x: p.0 as i32, y: p.1 as i32 };
@@ -1793,6 +1882,7 @@ impl App {
                     self.save_at = Some(now());
                 }
                 self.m.forms.capture = None;
+                self.m.forms.confirm = None;
                 self.set = None;
                 self.later.push_back(Box::new(move || uia::detach(h)));
                 self.schedule();
@@ -1804,6 +1894,63 @@ impl App {
     }
 
     // ----- placement -----
+
+    /// The mouse pulls the capsule off its place.
+    fn grab_hub(&mut self) {
+        let (w, h) = (self.hub.w.value.max(20.0), self.hub.h.value.max(16.0));
+        let (x, y) = self.hub.ui.press_at;
+        // Lying down it turns when its end touches the side; standing it has no such end.
+        let reach = |d: f32| if self.m.dock.side() { 90.0 } else { (d + 8.0).clamp(64.0, 180.0) };
+        let reach = (reach(x), reach(w - x));
+        self.hub.ui.cancel_press();
+        self.hover_at = None;
+        self.collapse_at = None;
+        if self.hub.state == HubState::Expanded {
+            self.m.hub.input(Input::CloseAll);
+        }
+        self.hub.drag = Some(Drag { hold: ((x / w).clamp(0.0, 1.0), (y / h).clamp(0.0, 1.0)), reach, dock: self.m.dock, at: POINT::default() });
+        unsafe {
+            if let Ok(c) = LoadCursorW(None, IDC_SIZEALL) {
+                SetCursor(Some(c));
+            }
+        }
+        self.hub.dirty = true;
+    }
+
+    /// Lets go: the hub stays at the edge it is over.
+    fn drop_hub(&mut self) {
+        let Some(d) = self.hub.drag.take() else { return };
+        let here = unsafe { monitor(MonitorFromPoint(d.at, MONITOR_DEFAULTTONEAREST)) };
+        if let Some(mon) = here {
+            let spot = position::drop_at(&mon, d.dock, self.hub.mid, &self.m.s.spot());
+            if self.monitor().is_some_and(|m| m.name != mon.name) {
+                self.m.s.monitor = if mon.primary { MonitorChoice::Primary } else { MonitorChoice::Named(mon.name) };
+            }
+            self.m.s.set_spot(spot);
+            self.save_at = Some(now() + 500);
+        }
+        self.hub.glide = true;
+        self.fullscreen();
+        self.redraw();
+        self.schedule();
+    }
+
+    /// Display and edge under the pointer while the capsule is being dragged.
+    fn follow(&mut self) -> Option<position::Monitor> {
+        let d = self.hub.drag.as_mut()?;
+        let mon = unsafe {
+            let _ = GetCursorPos(&mut d.at);
+            monitor(MonitorFromPoint(d.at, MONITOR_DEFAULTTONEAREST))
+        }?;
+        let k = position::scale(mon.dpi, self.m.s.scale);
+        let dock = position::edge(&mon, d.at.x, ((d.reach.0 * k) as i32, (d.reach.1 * k) as i32));
+        if dock != d.dock {
+            d.dock = dock;
+            // Its shape changes under the pointer: hold it in the middle from here on.
+            d.hold = (0.5, 0.5);
+        }
+        Some(mon)
+    }
 
     fn monitor(&self) -> Option<position::Monitor> {
         let all = monitors();
@@ -1922,7 +2069,16 @@ impl App {
         self.m.acts.prefer(kept, now());
         self.m.hub.glance = self.m.glance_tab().is_some();
         self.m.hub.activities = self.m.acts.secondary().len() + self.m.acts.primary().is_some() as usize;
-        self.m.hub.notification = !self.m.notices.is_empty();
+        // A notification waits until the capsule is let go.
+        self.m.hub.notification = !self.m.notices.is_empty() && self.hub.drag.is_none();
+        self.m.hub.settle();
+        let held = self.follow();
+        let dock = self.hub.drag.as_ref().map_or(self.m.s.dock, |d| d.dock);
+        let turned = dock != self.m.dock;
+        if turned {
+            self.m.dock = dock;
+            self.hub.glide = true;
+        }
         let state = self.m.hub.state();
         let motion = self.motion();
         let started = Instant::now();
@@ -1937,8 +2093,13 @@ impl App {
             _ => String::new(),
         };
         let moved = state != old;
+        if turned && state.visible() {
+            self.hub.prev = None;
+            self.hub.fade = Spring::new(0.0);
+            self.hub.fade.to(1.0, motion.content() * 1.25);
+        }
         if moved || key != self.hub.key {
-            if moved && old.visible() && state.visible() {
+            if moved && !turned && old.visible() && state.visible() {
                 self.hub.prev = Some(old);
             }
             if state.visible() {
@@ -2006,7 +2167,7 @@ impl App {
         }
 
         let hub = &mut self.hub;
-        for s in [&mut hub.w, &mut hub.h, &mut hub.vis, &mut hub.fade] {
+        for s in [&mut hub.w, &mut hub.h, &mut hub.vis, &mut hub.fade].into_iter().chain(&mut hub.slip) {
             s.step(dt);
         }
         if hub.vis.value <= 0.001 && vis == 0.0 {
@@ -2020,7 +2181,7 @@ impl App {
             }
             return hub.vis.active();
         }
-        let Some(mon) = self.monitor() else { return false };
+        let Some(mon) = held.or_else(|| self.monitor()) else { return false };
         if self.hub.first.is_none() {
             self.hub.first = Some(started);
             self.hub.hz = refresh_rate(&mon.name);
@@ -2028,11 +2189,14 @@ impl App {
         let hub = &mut self.hub;
         let k = position::scale(mon.dpi, self.m.s.scale)
             // Never larger than the display, whatever the scale.
-            .min(mon.work.w as f32 / (tw + 16.0))
+            .min(mon.work.w as f32 / (tw + if dock.side() { self.m.s.offset_y as f32 } else { 0.0 } + 16.0))
             .min(mon.work.h as f32 / (th + self.m.s.offset_y as f32 + 16.0));
         hub.scale = k;
         let (w, h) = (hub.w.value.max(20.0), hub.h.value.max(16.0));
-        let (pw, ph) = ((w * k / 2.0).round() as i32 * 2, (h * k).round() as i32);
+        let side = dock.side();
+        // Even along the axis it is centred on, so the middle never wavers.
+        let ph = if side { (h * k / 2.0).round() as i32 * 2 } else { (h * k).round() as i32 };
+        let pw = (w * k / 2.0).round() as i32 * 2;
         if hub.surf.w < pw || hub.surf.h < ph {
             // Sized for the target, so growing does not reallocate every frame.
             let (nw, nh) = (pw.max((tw * k) as i32 + 8), ph.max((th * k) as i32 + 8));
@@ -2047,7 +2211,14 @@ impl App {
             }
         }
         let view = r(0.0, 0.0, pw as f32 / k, ph as f32 / k);
-        let rad = (h / 2.0).min(self.m.s.radius);
+        let rad = (w.min(h) / 2.0).min(self.m.s.radius);
+        // Content is laid out at its final size, against the edge the hub grows from.
+        let seat = |w: f32, h: f32| r(
+            match dock { Dock::Top => view.cx() - w / 2.0, Dock::Left => 0.0, Dock::Right => view.w - w },
+            if side { view.cy() - h / 2.0 } else { 0.0 },
+            w,
+            h,
+        );
         let th_ = self.m.th;
         let (lang, fade, prev) = (self.m.lang, hub.fade.value.clamp(0.0, 1.0), hub.prev);
         let m = &mut self.m;
@@ -2067,11 +2238,11 @@ impl App {
             if let (Some(p), Some((w, h)), true) = (prev, old_size, fade < 0.5) {
                 ui.inert = true;
                 ui.p.alpha = 1.0 - fade * 2.0;
-                panels::draw(&mut ui, m, p, r(view.cx() - w / 2.0, 0.0, w, h));
+                panels::draw(&mut ui, m, p, seat(w, h));
                 ui.inert = false;
             }
             ui.p.alpha = if prev.is_some() { ((fade - 0.3) / 0.7).max(0.0) } else { fade };
-            let q = r(view.cx() - tw / 2.0, 0.0, tw, th);
+            let q = seat(tw, th);
             // A defect in one widget must not take the application down.
             let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| panels::draw(&mut ui, m, state, q)));
             if ok.is_err() {
@@ -2096,13 +2267,42 @@ impl App {
                 if let Ok(s) = Surface::new(&self.g, hub.surf.w, hub.surf.h) {
                     hub.surf = s;
                 }
+                // Try again in a moment, but not in every frame.
+                unsafe { SetTimer(Some(hub.hwnd), T_PLACE, 1000, None) };
                 return false;
             }
         };
         if fade >= 1.0 {
             hub.prev = None;
         }
-        let at = position::place(&mon, pw, ph, self.m.s.align, self.m.s.offset_x, self.m.s.offset_y);
+        let mut at = position::place(&mon, pw, ph, &position::Spot { dock, ..self.m.s.spot() });
+        let mut following = false;
+        if let Some(d) = &hub.drag {
+            let fit = |v: i32, lo: i32, len: i32, size: i32| v.min(lo + len - size).max(lo);
+            at.y = fit(d.at.y - (d.hold.1 * ph as f32) as i32, mon.work.y, mon.work.h, ph);
+            // At a side it already clings to the edge and only slides along it.
+            if !side {
+                at.x = fit(d.at.x - (d.hold.0 * pw as f32) as i32, mon.bounds.x, mon.bounds.w, pw);
+            }
+            following = hub.mid != (at.x + pw / 2, at.y + ph / 2);
+        }
+        let mid = (at.x + pw / 2, at.y + ph / 2);
+        if std::mem::take(&mut hub.glide) && hub.shown {
+            // Continue from where it is seen now.
+            for (s, (old, new)) in hub.slip.iter_mut().zip([(hub.mid.0, mid.0), (hub.mid.1, mid.1)]) {
+                *s = Spring::new(s.value + (old - new) as f32);
+                s.to(0.0, motion.contract());
+            }
+        }
+        hub.mid = mid;
+        for s in &mut hub.slip {
+            // The last half pixel cannot be seen.
+            if s.value.abs() < 0.5 && s.velocity().abs() < 30.0 {
+                *s = Spring::new(0.0);
+            }
+        }
+        at.x += hub.slip[0].value.round() as i32;
+        at.y += hub.slip[1].value.round() as i32;
         let alpha = (hub.vis.value.clamp(0.0, 1.0) * 255.0) as u8;
         push_layer(hub.hwnd, &hub.surf, at.x, at.y, pw, ph, alpha);
         let strength = if th_.high_contrast { 0.0 } else { self.m.s.shadow * if th_.dark { 0.62 } else { 0.34 } };
@@ -2140,7 +2340,7 @@ impl App {
         }
         let ms = started.elapsed().as_secs_f32() * 1000.0;
         hub.frames = (hub.frames.0 + 1, hub.frames.1 + ms, hub.frames.2.max(ms));
-        again || hub.ui.pending() || [hub.w, hub.h, hub.vis, hub.fade].iter().any(|s| s.active())
+        again || following || hub.ui.pending() || [hub.w, hub.h, hub.vis, hub.fade, hub.slip[0], hub.slip[1]].iter().any(|s| s.active())
     }
 
     fn draw_settings(&mut self) -> bool {

@@ -35,6 +35,36 @@ pub enum Align {
     Right,
 }
 
+/// The screen edge the hub is attached to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Dock {
+    #[default]
+    Top,
+    Left,
+    Right,
+}
+
+impl Dock {
+    /// At a side the capsule stands upright.
+    pub fn side(self) -> bool {
+        self != Self::Top
+    }
+}
+
+/// Where the user wants the hub on its monitor. Lengths are logical.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub dock: Dock,
+    /// Along the top edge.
+    pub align: Align,
+    pub dx: i32,
+    /// Along a side: the hub's middle, as a share of the height.
+    pub along: f32,
+    /// Distance from the edge.
+    pub gap: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MonitorChoice {
@@ -62,21 +92,43 @@ pub fn scale(dpi: u32, user: f32) -> f32 {
 }
 
 /// Places a physical size on the monitor and keeps it inside the work area.
-pub fn place(m: &Monitor, w: i32, h: i32, align: Align, dx: i32, dy: i32) -> Rect {
+pub fn place(m: &Monitor, w: i32, h: i32, s: &Spot) -> Rect {
     let k = m.dpi as f32 / 96.0;
-    let (dx, dy) = ((dx as f32 * k).round() as i32, (dy as f32 * k).round() as i32);
+    let (dx, gap) = ((s.dx as f32 * k).round() as i32, (s.gap as f32 * k).round() as i32);
     let wa = m.work;
-    let x = match align {
-        Align::Left => wa.x + dx,
-        Align::Center => wa.x + (wa.w - w) / 2 + dx,
-        Align::Right => wa.x + wa.w - w - dx,
+    let upright = wa.y + (wa.h as f32 * s.along).round() as i32 - h / 2;
+    let (x, y) = match (s.dock, s.align) {
+        (Dock::Left, _) => (wa.x + gap, upright),
+        (Dock::Right, _) => (wa.x + wa.w - w - gap, upright),
+        (_, Align::Left) => (wa.x + dx, wa.y + gap),
+        (_, Align::Center) => (wa.x + (wa.w - w) / 2 + dx, wa.y + gap),
+        (_, Align::Right) => (wa.x + wa.w - w - dx, wa.y + gap),
     };
-    Rect {
-        x: x.min(wa.x + wa.w - w).max(wa.x),
-        y: (wa.y + dy).min(wa.y + wa.h - h).max(wa.y),
-        w,
-        h,
+    Rect { x: x.min(wa.x + wa.w - w).max(wa.x), y: y.min(wa.y + wa.h - h).max(wa.y), w, h }
+}
+
+/// The edge a dragged hub belongs to: a side within reach of the pointer, else the top.
+/// `reach` is how close, in physical pixels, the pointer has to come to the left and right.
+pub fn edge(m: &Monitor, x: i32, reach: (i32, i32)) -> Dock {
+    let (l, r) = (x - m.bounds.x, m.bounds.x + m.bounds.w - 1 - x);
+    match (l <= reach.0, r <= reach.1) {
+        (true, true) => if l <= r { Dock::Left } else { Dock::Right },
+        (true, _) => Dock::Left,
+        (_, true) => Dock::Right,
+        _ => Dock::Top,
     }
+}
+
+/// Where a hub comes to rest when it is let go with its middle at `(cx, cy)`.
+pub fn drop_at(m: &Monitor, dock: Dock, (cx, cy): (i32, i32), old: &Spot) -> Spot {
+    let wa = m.work;
+    if dock.side() {
+        let along = ((cy - wa.y) as f32 / wa.h.max(1) as f32).clamp(0.0, 1.0);
+        return Spot { dock, along, ..*old };
+    }
+    let dx = ((cx - wa.x - wa.w / 2) as f32 / (m.dpi as f32 / 96.0)).round() as i32;
+    // The exact middle is what people mean when they come close to it.
+    Spot { dock, align: Align::Center, dx: if dx.abs() <= 16 { 0 } else { dx }, ..*old }
 }
 
 /// True when a window covers the whole monitor, taskbar included.
@@ -90,6 +142,50 @@ pub fn covers(window: Rect, monitor: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TOP: Spot = Spot { dock: Dock::Top, align: Align::Center, dx: 0, along: 0.5, gap: 8 };
+
+    #[test]
+    fn sides_hold_the_middle_in_place_while_the_size_changes() {
+        for m in &mons() {
+            for dock in [Dock::Left, Dock::Right] {
+                let s = Spot { dock, along: 0.4, ..TOP };
+                let (a, b) = (place(m, 40, 150, &s), place(m, 400, 500, &s));
+                assert_eq!(a.y + a.h / 2, b.y + b.h / 2);
+                if dock == Dock::Left { assert_eq!(a.x, b.x) } else { assert_eq!(a.x + a.w, b.x + b.w) }
+                for along in [0.0, 1.0] {
+                    let r = place(m, 400, 500, &Spot { along, ..s });
+                    assert!(r.y >= m.work.y && r.y + r.h <= m.work.y + m.work.h);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_picks_the_edge_in_reach() {
+        let m = &mons()[1];
+        assert_eq!(edge(m, -2560, (90, 60)), Dock::Left);
+        assert_eq!(edge(m, -2470, (90, 60)), Dock::Left);
+        assert_eq!(edge(m, -2469, (90, 60)), Dock::Top);
+        assert_eq!(edge(m, -1, (90, 60)), Dock::Right);
+        assert_eq!(edge(m, -62, (90, 60)), Dock::Top);
+        assert_eq!(edge(m, -10, (5000, 5000)), Dock::Right, "the nearer one");
+    }
+
+    #[test]
+    fn a_dropped_hub_stays_where_it_was_let_go() {
+        for m in &mons() {
+            let cx = m.work.x + m.work.w / 4;
+            let s = drop_at(m, Dock::Top, (cx, 700), &TOP);
+            let r = place(m, 150, 30, &s);
+            assert!((r.x + r.w / 2 - cx).abs() <= 1 && s.gap == TOP.gap);
+            let cy = m.work.y + m.work.h / 3;
+            let s = drop_at(m, Dock::Right, (0, cy), &TOP);
+            let r = place(m, 40, 150, &s);
+            assert!((r.y + r.h / 2 - cy).abs() <= 1);
+            assert_eq!(drop_at(m, Dock::Top, (m.work.x + m.work.w / 2 + 9, 0), &TOP).dx, 0);
+        }
+    }
 
     fn mons() -> Vec<Monitor> {
         vec![
@@ -123,7 +219,7 @@ mod tests {
     #[test]
     fn centres_on_negative_coordinates_below_a_top_taskbar() {
         let m = &mons()[1];
-        let r = place(m, 600, 60, Align::Center, 0, 8);
+        let r = place(m, 600, 60, &TOP);
         assert_eq!((r.x, r.y), (-2560 + 980, -140 + 12), "offset scales with DPI");
     }
 
@@ -132,7 +228,7 @@ mod tests {
         let m = &mons()[0];
         for a in [Align::Left, Align::Center, Align::Right] {
             for d in [-5000, 5000] {
-                let r = place(m, 400, 300, a, d, d);
+                let r = place(m, 400, 300, &Spot { align: a, dx: d, gap: d, ..TOP });
                 assert!(r.x >= 0 && r.x + 400 <= 1920 && r.y >= 0 && r.y + 300 <= 1032);
             }
         }

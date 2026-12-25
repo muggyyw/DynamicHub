@@ -30,7 +30,8 @@ pub struct Shelf {
     pub items: Vec<Item>,
 }
 
-fn probe(p: &str) -> Info {
+/// Looks at the disk, which can take seconds for a network folder that is gone.
+pub fn probe(p: &str) -> Info {
     match std::fs::metadata(Path::new(p)) {
         Ok(m) if m.is_dir() => Info::Folder,
         Ok(m) => Info::File(m.len()),
@@ -48,6 +49,10 @@ impl Shelf {
             }
         }
         self.items.len() - before
+    }
+    /// Takes over what `probe` found for a path.
+    pub fn learn(&mut self, path: &str, info: Info) {
+        self.items.iter_mut().filter(|i| i.path == path).for_each(|i| i.info = info);
     }
     /// Notices files that were moved, deleted or restored meanwhile.
     pub fn refresh(&mut self) {

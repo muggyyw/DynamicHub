@@ -79,6 +79,11 @@ impl HubMachine {
         }
     }
 
+    /// Nothing is left to show large: the next activity starts small again.
+    pub fn settle(&mut self) {
+        self.expanded &= self.activities > 0 && !self.glance;
+    }
+
     pub fn panel(&self) -> Option<WidgetId> {
         self.panel
     }
@@ -144,6 +149,18 @@ mod tests {
         assert_eq!(m.state(), HubState::DragDrop);
         m.hidden = true;
         assert_eq!(m.state(), HubState::Hidden);
+    }
+
+    #[test]
+    fn a_later_activity_starts_small() {
+        let mut m = HubMachine { activities: 1, ..Default::default() };
+        m.input(Input::Expand);
+        m.settle();
+        assert_eq!(m.state(), HubState::Expanded);
+        m.activities = 0;
+        m.settle();
+        m.activities = 1;
+        assert_eq!(m.state(), HubState::Compact);
     }
 
     #[test]

@@ -77,7 +77,7 @@ pub struct UiState {
     hover: Option<Id>,
     hover_since: u64,
     pub pressed: Option<Id>,
-    press_at: (f32, f32),
+    pub press_at: (f32, f32),
     pub focus: Option<Id>,
     pub focus_ring: bool,
     focus_moved: bool,
@@ -386,6 +386,14 @@ impl<'a> Ui<'a> {
         self.p.fill(r(q.x, q.y, (q.w * v).max(if t > 0.0 { q.h } else { 0.0 }), q.h), q.h / 2.0, c);
         self.node(i, q, Role::Progress, name, &format!("{:.0}%", t * 100.0), false, true, Some((0.0, 100.0, t * 100.0)));
     }
+    /// The same standing up, filling from the bottom.
+    pub fn bar_up(&mut self, i: Id, q: R, t: f32, c: Color, name: &str) {
+        let v = self.anim(i, 2, t.clamp(0.0, 1.0), self.motion.content());
+        let h = (q.h * v).max(if t > 0.0 { q.w } else { 0.0 });
+        self.p.fill(q, q.w / 2.0, self.th.text.alpha(0.12));
+        self.p.fill(r(q.x, q.bottom() - h, q.w, h), q.w / 2.0, c);
+        self.node(i, q, Role::Progress, name, &format!("{:.0}%", t * 100.0), false, true, Some((0.0, 100.0, t * 100.0)));
+    }
     /// Explains an empty list in place.
     pub fn empty(&mut self, q: R, icon: &'static str, title: &str, hint: &str) {
         let w = q.w - 48.0;
@@ -410,7 +418,7 @@ impl<'a> Ui<'a> {
     pub fn hit_all(&mut self, i: Id, q: R, name: &str, radius: f32) -> bool {
         let (h, d) = self.state(i, true);
         let c = self.clip;
-        let rad = radius.min(c.h / 2.0);
+        let rad = radius.min(c.h / 2.0).min(c.w / 2.0);
         self.p.fill(c, rad, self.th.hover.fade(h + d * 0.8));
         self.ring(i, c, rad);
         self.node(i, q, Role::Button, name, "", false, true, None);

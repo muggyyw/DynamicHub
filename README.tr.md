@@ -26,6 +26,7 @@ Görüntüler Windows'ta çalışan uygulamadan alındı.
 - **Zamanlayıcı, kronometre, odak süresi, takvim ve hatırlatıcılar**
 - **Dosya rafı**: dosyaları bırak, başka yere sürükle, ilerlemesini görerek kopyala veya taşı
 - **Pano geçmişi**: şifreli, sen açana kadar kapalı
+- **İstediğin yerde durur**: fareyle sürükle; ekranın soluna veya sağına bırakınca dikey durur
 - **Ses, parlaklık, uygulama başlatıcı**, açık ve koyu tema, Türkçe ve İngilizce
 
 Tek bir yerel program (Rust ve Direct2D). **Hesap, telemetri ve reklam yok.**

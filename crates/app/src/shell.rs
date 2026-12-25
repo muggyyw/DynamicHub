@@ -264,14 +264,17 @@ pub fn launch(bus: &Bus, target: String, args: String, track: bool, name: String
     });
 }
 
-pub fn reveal(path: &str) {
-    unsafe {
+/// Explorer may take its time to open: never on the interface thread.
+pub fn reveal(path: String) {
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let p = ILCreateFromPathW(&HSTRING::from(path));
         if !p.is_null() {
             let _ = SHOpenFolderAndSelectItems(p, None, 0);
             ILFree(Some(p));
         }
-    }
+        CoUninitialize();
+    });
 }
 
 // ----- dialogs; these run a modal loop and must be called without borrowing the app -----
