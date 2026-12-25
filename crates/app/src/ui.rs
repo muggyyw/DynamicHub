@@ -59,6 +59,8 @@ struct Scroll {
     pos: Option<Spring>,
     max: f32,
     view: R,
+    /// Frame that last drew it.
+    drawn: u32,
 }
 
 #[derive(Default)]
@@ -155,19 +157,23 @@ impl UiState {
         self.dragged = None;
     }
     pub fn wheel(&mut self, x: f32, y: f32, notches: f32, ms: f32) -> bool {
-        // A slider under the pointer reacts to the wheel; otherwise the list scrolls.
-        if let Some((id, lo, hi, v)) = self.at(x, y).and_then(|n| n.range.filter(|_| n.role == Role::Slider).map(|r| (n.id, r.0, r.1, r.2))) {
-            self.set = Some((id, (v + notches * (hi - lo) * 0.04).clamp(lo, hi)));
-            return true;
-        }
-        for s in self.scrolls.values_mut() {
-            if s.max > 0.0 && s.view.has(x, y) {
-                let p = s.pos.get_or_insert(Spring::new(0.0));
-                p.to((p.target() - notches * 56.0).clamp(0.0, s.max), ms);
+        // Only what the last frame drew: areas of other pages keep their position, not the wheel.
+        let live = |s: &Scroll| s.max > 0.0 && s.drawn == self.frame;
+        let under = self.scrolls.iter().find(|(_, s)| live(s) && s.view.has(x, y)).map(|(k, _)| *k);
+        // In a list that scrolls, passing over a slider must not change it.
+        if under.is_none() {
+            if let Some((id, lo, hi, v)) = self.at(x, y).and_then(|n| n.range.filter(|_| n.role == Role::Slider).map(|r| (n.id, r.0, r.1, r.2))) {
+                self.set = Some((id, (v + notches * (hi - lo) * 0.04).clamp(lo, hi)));
                 return true;
             }
         }
-        false
+        // Beside it, as over the tabs that were just clicked, the wheel moves the only list there is.
+        let mut all = self.scrolls.iter().filter(|(_, s)| live(s)).map(|(k, _)| *k);
+        let only = all.next().filter(|_| all.next().is_none());
+        let Some(s) = under.or(only).and_then(|k| self.scrolls.get_mut(&k)) else { return false };
+        let p = s.pos.get_or_insert(Spring::new(0.0));
+        p.to((p.target() - notches * 56.0).clamp(0.0, s.max), ms);
+        true
     }
     pub fn move_focus(&mut self, back: bool) {
         let v: Vec<Id> = self.nodes.iter().filter(|n| n.enabled && n.role != Role::Text && n.role != Role::Progress).map(|n| n.id).collect();
@@ -631,6 +637,9 @@ impl<'a> Ui<'a> {
         let dt = self.dt;
         let sc = self.st.scrolls.entry(i).or_default();
         sc.view = q;
+        if !self.inert {
+            sc.drawn = self.st.frame;
+        }
         let max = sc.max;
         let p = sc.pos.get_or_insert(Spring::new(0.0));
         if p.target() > max {
@@ -687,3 +696,42 @@ impl<'a> Ui<'a> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(drawn: u32, x: f32) -> Scroll {
+        Scroll { pos: None, max: 300.0, view: r(x, 0.0, 100.0, 100.0), drawn }
+    }
+    fn at(u: &UiState, k: &str) -> f32 {
+        u.scrolls[&id(k, 0)].pos.as_ref().map_or(0.0, |p| p.target())
+    }
+
+    #[test]
+    fn the_wheel_moves_the_page_on_screen_and_nothing_else() {
+        // Several other pages: the order inside the map must not matter.
+        let mut u = UiState { frame: 9, ..Default::default() };
+        for (i, k) in ["a", "b", "c", "d", "e", "f", "g"].into_iter().enumerate() {
+            u.scrolls.insert(id(k, 0), area(i as u32, 100.0));
+        }
+        u.scrolls.insert(id("now", 0), area(9, 100.0));
+        assert!(u.wheel(150.0, 50.0, -1.0, 0.0));
+        assert_eq!(at(&u, "now"), 56.0);
+        // Beside it, over the tabs.
+        assert!(u.wheel(20.0, 50.0, -1.0, 0.0));
+        assert_eq!(at(&u, "now"), 112.0);
+        assert!(["a", "b", "c", "d", "e", "f", "g"].iter().all(|k| at(&u, k) == 0.0));
+    }
+
+    #[test]
+    fn a_slider_takes_the_wheel_only_where_nothing_scrolls() {
+        let slider = || Node { id: id("s", 0), rect: r(100.0, 0.0, 100.0, 20.0), role: Role::Slider, range: Some((0.0, 100.0, 50.0)), enabled: true, name: String::new(), value: String::new(), checked: false, tip: false };
+        let mut u = UiState { frame: 1, nodes: vec![slider()], ..Default::default() };
+        assert!(u.wheel(150.0, 10.0, 1.0, 0.0));
+        assert_eq!(u.set, Some((id("s", 0), 54.0)));
+        let mut u = UiState { frame: 1, nodes: vec![slider()], ..Default::default() };
+        u.scrolls.insert(id("now", 0), area(1, 100.0));
+        assert!(u.wheel(150.0, 10.0, -1.0, 0.0));
+        assert!(u.set.is_none() && at(&u, "now") == 56.0);
+    }
+}

@@ -208,6 +208,7 @@ nt.ask.go = Click here to see notifications in the hub. | Bildirimleri hub'da g�
 nt.allow = Continue | Devam et
 nt.denied = Access is turned off | Erişim kapalı
 nt.denied.hint = Allow notification access for the hub in Windows settings. | Windows ayarlarında hub için bildirim erişimine izin verin.
+nt.denied.go = Click here to allow notifications in Windows. | Windows'ta bildirimlere izin vermek için buraya tıklayın.
 nt.open = Open Windows settings | Windows ayarlarını aç
 nt.unavailable = Not available here | Burada kullanılamıyor
 nt.unavailable.hint = Windows does not give access to notifications on this computer. | Windows bu bilgisayarda bildirimlere erişim vermiyor.

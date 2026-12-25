@@ -67,12 +67,16 @@ function Log-Tail($t) { Say "$t log:"; Get-Content "$data\diagnostics.log" -Tail
 $consent = 'SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener'
 function Consents { foreach ($r in 'HKCU:', 'HKLM:') { Get-ChildItem "$r\$consent" -ErrorAction SilentlyContinue | ForEach-Object { "$r $($_.PSChildName)=$($_.GetValue('Value'))" } } }
 try {
-  # 1. As a new user: does Windows ask, and what does it answer?
-  Start-Hub; Press (Win) 'Next'; Press (Win) 'Next'; Press (Win) 'Notifications of other apps'; Start-Sleep 5; Shot 'store-consent' $false
-  Say "consent entries: $((Consents) -join ', ')"; Log-Tail 'first start'
-  Stop-Hub
-  # 2. With the permission given, as the "Yes" of that prompt stores it.
-  foreach ($r in 'HKCU:', 'HKLM:') { foreach ($n in '', "\$($p.PackageFamilyName)") { $c = "$r\$consent$n"; if (-not (Test-Path $c)) { New-Item $c -Force | Out-Null }; Set-ItemProperty $c Value Allow } }
+  function Permit($sub, $v) { foreach ($r in 'HKCU:', 'HKLM:') { $c = "$r\$consent$sub"; if (-not (Test-Path $c)) { New-Item $c -Force | Out-Null }; Set-ItemProperty $c Value $v } }
+  # 1. As a new user: does Windows ask, and what does it answer? This machine may have access off as a whole.
+  Say "consent before: $((Get-ItemProperty "HKCU:\$consent" -ErrorAction SilentlyContinue).Value) / $((Get-ItemProperty "HKLM:\$consent" -ErrorAction SilentlyContinue).Value)"
+  Start-Hub; Press (Win) 'Next'; Press (Win) 'Next'; Press (Win) 'Notifications of other apps'; Start-Sleep 2; Shot 'store-refused' $false; Log-Tail 'refused'
+  # 2. Access on as a whole, as on most computers, but this program not decided yet.
+  Permit '' 'Allow'; Start-Sleep 6; Press (Win) 'Notifications of other apps'; Press (Win) 'Notifications of other apps'; Start-Sleep 5; Shot 'store-consent' $false
+  Say "consent entries: $((Consents) -join ', ')"; Log-Tail 'asked'
+  Stop-Hub; Start-Hub; Shot 'store-permission-missing' $false; Log-Tail 'started without an answer'
+  # 3. Permission given in Windows while the hub runs, as the "Yes" of the prompt stores it.
+  Permit "\$($p.PackageFamilyName)" 'Allow'; Start-Sleep 7; Log-Tail 'permission given later'; Stop-Hub
   New-Item 'HKCU:\Software\Classes\AppUserModelId\Demo.Mail' -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\Classes\AppUserModelId\Demo.Mail' DisplayName 'Mail'
   Get-Process | Where-Object { $_.MainWindowTitle -eq 'System Properties' } | ForEach-Object { [void]$_.CloseMainWindow() }
   Say "screen: change $([S]::Size(1920, 1080))"
@@ -96,19 +100,15 @@ try {
       Keys 0x11, 0x12, 0x20; Press (Hub) $t.Settings; [void](Wait-For { (Win) -ne [IntPtr]::Zero }); [void][S]::SetWindowPos((Win), 0, 530, 110, 0, 0, 5); Press (Win) $t.Look; Shot "store-$l-5-settings"
     } catch { Say "$l failed: $_"; Shot "store-$l-failed" $false }
   }
-  # 3. Banner and sound of the sender switched off by the user in Windows: the hub still shows it and plays its sound.
+  # 4. Banner and sound of the sender switched off by the user in Windows: the hub still shows it and plays its sound.
   $n = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Demo.Mail'; if (-not (Test-Path $n)) { New-Item $n -Force | Out-Null }
   Set-ItemProperty $n ShowBanner 0 -Type DWord; Set-ItemProperty $n SoundFile ''
   Press (Win) $text.tr.Activities; Press (Win) 'Aç'; Start-Sleep 4; Shot 'store-banners' $false; Say "opened: $((Get-Process SystemSettings -ErrorAction SilentlyContinue).Count) settings page of Windows"; Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force; [void][S]::PostMessage((Win), 0x10, 0, 0); Start-Sleep 1
   function Heard { @(Get-Content "$data\diagnostics.log" | Select-String '\[sound\]').Count }
   $before = Heard; Toast 'Yalnızca hub' 'Windows bildirimi kapalı'; Start-Sleep 2; Shot 'store-only-hub' $false; Start-Sleep 1
   Say "sound attempts of the hub: $before before, $(Heard) after one notification"; Log-Tail 'only hub'
-  # 4. Permission: missing at the start, given later in Windows, and asked for from the list of widgets.
-  function Permit($v) { foreach ($r in 'HKCU:', 'HKLM:') { $c = "$r\$consent\$($p.PackageFamilyName)"; if ($v) { New-Item $c -Force | Out-Null; Set-ItemProperty $c Value $v } else { Remove-Item $c -Recurse -Force -ErrorAction SilentlyContinue } } }
-  Stop-Hub; Permit $null; Start-Hub; Start-Sleep 1; Shot 'store-permission-missing' $false
-  Stop-Hub; Permit 'Deny'; Start-Hub; Start-Sleep 2; Permit 'Allow'; Start-Sleep 7
-  Toast 'İzin sonradan verildi' 'Yeniden başlatmadan'; Start-Sleep 2; Shot 'store-permission-later' $false; Log-Tail 'permission given later'
-  Stop-Hub; Permit $null; $s = Get-Content $f -Raw | ConvertFrom-Json; ($s.widgets | Where-Object { $_.id -eq 'notifications' }).enabled = $false; [IO.File]::WriteAllText($f, ($s | ConvertTo-Json -Depth 8)); Start-Hub
+  # 5. Switched on in the list of widgets: Windows is asked.
+  Stop-Hub; $s = Get-Content $f -Raw | ConvertFrom-Json; ($s.widgets | Where-Object { $_.id -eq 'notifications' }).enabled = $false; [IO.File]::WriteAllText($f, ($s | ConvertTo-Json -Depth 8)); Start-Hub
   Keys 0x11, 0x12, 0x20; Press (Hub) 'Ayarlar'; [void](Wait-For { (Win) -ne [IntPtr]::Zero }); Press (Win) 'Etkinlikler'; Press (Win) 'Bildirimler'; Start-Sleep 5; Shot 'store-permission-asked' $false; Log-Tail 'switched on in the list'
 } catch { Say "FAILED: $_"; Shot 'store-failed' $false } finally { Stop-Hub; Remove-AppxPackage $p }
 if ($Certify) {

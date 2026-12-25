@@ -138,8 +138,13 @@ fn run(bus: &Bus, rx: &Receiver<Msg>, wake: &SyncSender<Msg>) -> Result<()> {
             }
             Msg::Answered(a) => {
                 state = a;
-                bus.send(Event::Toasts(state, vec![]));
                 ids = None;
+                // With access, the list itself follows: an empty one first would make all of it look new.
+                if state != Access::Allowed {
+                    told = Some(state);
+                    log("notifications", format_args!("answer: {state:?}"));
+                    bus.send(Event::Toasts(state, vec![]));
+                }
             }
             Msg::Dismiss(id) => drop(l.RemoveNotification(id)),
             Msg::Clear => drop(l.ClearNotifications()),

@@ -331,6 +331,20 @@ Check 'Start with Windows can be switched on and off' {
 }
 Check 'Alignment changes at once' { Press (SettingsWindow) 'Position'; Press (SettingsWindow) 'Left'; Start-Sleep 1; $r = Rect (Hub); Assert ($r.L -lt 40) "left $($r.L)"; Press (SettingsWindow) 'Centre' }
 Check 'Tab key moves a visible focus' { [N]::ShowWindow((SettingsWindow), 9) | Out-Null; Key $TAB; Key $TAB; Start-Sleep -Milliseconds 300; Shot '48-keyboard-focus'; $f = $A::FocusedElement.Current; "focused: $($f.Name) ($($f.ControlType.ProgrammaticName))" }
+Check 'The mouse wheel scrolls every settings page' {
+  Add-Type 'using System;using System.Runtime.InteropServices;public static class Wh{[DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int g,uint f);}'
+  $w = SettingsWindow; [void][Wh]::SetWindowPos($w, 0, 40, 60, 760, 420, 4); Start-Sleep -Milliseconds 400; $b = Rect $w; $said = @()
+  # Every page was open before, so each still remembers an area under the pointer.
+  function Places { $A::FromHandle($w).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::TabItem } | ForEach-Object { $q = $_.Current.BoundingRectangle; [pscustomobject]@{ Out = $q.IsEmpty -or $q.Height -lt 1; Key = "$($_.Current.Name) $($q.Y)" } } }
+  foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Interaction', 'Privacy', 'Advanced', 'About') { foreach ($side in 'page', 'tabs') {
+    Press $w $p; Start-Sleep -Milliseconds 350; $x = if ($side -eq 'page') { $b.R - 60 } else { $b.L + 60 }
+    [void][N]::SetCursorPos($x, [int](($b.T + $b.B) / 2)); foreach ($i in 1..12) { [N]::mouse_event(0x800, 0, 0, 120, 0) }; Start-Sleep -Milliseconds 500
+    $one = @(Places); foreach ($i in 1..3) { [N]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep -Milliseconds 40 }; Start-Sleep -Milliseconds 500; $two = @(Places)
+    $long = @($one | Where-Object { $_.Out }).Count -gt 0; $moved = ($one.Key -join '|') -ne ($two.Key -join '|')
+    $said += "$p/$side $(if ($moved) { 'scrolls' } elseif ($long) { 'STUCK' } else { 'fits' })"
+  } }
+  $r = $said -join ', '; Assert ($r -notlike '*STUCK*' -and $r -like '*Activities/page scrolls*' -and $r -like '*Activities/tabs scrolls*') $r; $r
+}
 Check 'Settings window closes without ending the program' { Press (SettingsWindow) 'About'; [void][N]::ShowWindow((SettingsWindow), 5); $w = $A::FromHandle((SettingsWindow)).GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern); $w.Close(); Assert (Until { (SettingsWindow) -eq [IntPtr]::Zero }) 'stayed'; Start-Sleep 1; Assert (HubProc) 'program ended' }
 
 # ---------------------------------------------------------------- appearance

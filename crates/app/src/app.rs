@@ -93,6 +93,8 @@ struct App {
     notif: Option<SyncSender<notif::Msg>>,
     /// Permission was asked for, or its absence mentioned, since the program started.
     notif_asked: bool,
+    /// The user just asked for notifications and has not seen an outcome yet.
+    notif_wanted: bool,
     sys: SyncSender<system::Msg>,
     shell: SyncSender<shell::Want>,
     dl: Option<SyncSender<DlCmd>>,
@@ -390,6 +392,7 @@ impl App {
                 trace: args.iter().any(|a| a == "--trace-frames"),
                 low_warned: false,
                 notif_asked: false,
+                notif_wanted: false,
                 later: Default::default(),
             })
         }
@@ -955,7 +958,13 @@ impl App {
             let (t, d) = (self.m.t("nt.ask").into(), self.m.t("nt.ask.go").into());
             self.own("bell", t, d, Some(WidgetId::Notifications), false);
         }
+        // Where notification access is off for the whole computer, Windows refuses without asking.
+        if a == Access::Denied && std::mem::take(&mut self.notif_wanted) {
+            let (t, d) = (self.m.t("nt.denied").into(), self.m.t("nt.denied.go").into());
+            self.own("bell-off", t, d, Some(WidgetId::Notifications), false);
+        }
         if a == Access::Allowed {
+            self.notif_wanted = false;
             if let Some(seen) = &self.seen_toasts {
                 let new: Vec<Toast> = list.iter().filter(|t| !seen.contains(&t.id) && !self.m.s.notify_blocked.contains(&t.app)).take(5).cloned().collect();
                 // Where the hub could hold Windows back but did not, Windows already plays a sound.
@@ -1379,6 +1388,7 @@ impl App {
             }
             Cmd::ToastAccess => {
                 self.notif_asked = true;
+                self.notif_wanted = true;
                 if self.notif.is_none() {
                     self.apply(true);
                 }
