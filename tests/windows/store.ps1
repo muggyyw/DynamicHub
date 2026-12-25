@@ -110,6 +110,12 @@ try {
   # 5. Switched on in the list of widgets: Windows is asked.
   Stop-Hub; $s = Get-Content $f -Raw | ConvertFrom-Json; ($s.widgets | Where-Object { $_.id -eq 'notifications' }).enabled = $false; [IO.File]::WriteAllText($f, ($s | ConvertTo-Json -Depth 8)); Start-Hub
   Keys 0x11, 0x12, 0x20; Press (Hub) 'Ayarlar'; [void](Wait-For { (Win) -ne [IntPtr]::Zero }); Press (Win) 'Etkinlikler'; Press (Win) 'Bildirimler'; Start-Sleep 5; Shot 'store-permission-asked' $false; Log-Tail 'switched on in the list'
+  # 6. The question about a new version. This copy has no licence from the Store, so the Store cannot install
+  # anything: pressing Update has to end in the Store app, not in a crash.
+  Stop-Hub; $s = Get-Content $f -Raw | ConvertFrom-Json; $s.language = 'tr'; [IO.File]::WriteAllText($f, ($s | ConvertTo-Json -Depth 8))
+  Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App" '--test-update'; [void](Wait-For { (Hub) -ne [IntPtr]::Zero } 10000)
+  Start-Sleep 9; Shot 'store-update-question' $false; Press (Hub) 'Güncelle'; Start-Sleep 4; Shot 'store-update-pressed' $false
+  Say "still running after Update: $([bool](Get-Process DynamicHub -ErrorAction SilentlyContinue))"; Log-Tail 'update'
 } catch { Say "FAILED: $_"; Shot 'store-failed' $false } finally { Stop-Hub; Remove-AppxPackage $p }
 if ($Certify) {
   $w = [Diagnostics.Stopwatch]::StartNew(); $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"

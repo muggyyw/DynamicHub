@@ -34,7 +34,7 @@ It is one native program (Rust and Direct2D), with **no account, no telemetry an
 
 ## Install
 
-**[Get it from the Microsoft Store](https://apps.microsoft.com/detail/9mvfvfsnpvfw)**: signed by Microsoft, no SmartScreen warning, updates by itself.
+**[Get it from the Microsoft Store](https://apps.microsoft.com/detail/9mvfvfsnpvfw)**: signed by Microsoft, no SmartScreen warning, and it tells you about new versions.
 In this version Windows also keeps showing its own notification banners, unless you turn on *Do not disturb* in Windows.
 
 Or use the installer from GitHub, which can show notifications only in the hub. Install one of the two, not both.

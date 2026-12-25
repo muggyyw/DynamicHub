@@ -1,6 +1,6 @@
 # Privacy policy: Dynamic Hub
 
-*Applies to Dynamic Hub and to "Dynamic Hub HubIsle" in the Microsoft Store. Last changed: 23 December 2026.*
+*Applies to Dynamic Hub and to "Dynamic Hub HubIsle" in the Microsoft Store. Last changed: 25 December 2026.*
 
 [Türkçe](#gizlilik-politikası)
 
@@ -19,8 +19,10 @@ What the program uses, only on your computer:
 | Processor, memory, graphics, network and disk use, battery | To show them | In memory only |
 | Technical log with error codes | To find faults | On your computer. It never contains notifications, clipboard content or file names |
 
-**Internet.** The program connects only when you start a download in it; Windows then fetches the
-address you entered. Links you click open in your browser. The Microsoft Store and GitHub have
+**Internet.** The program connects when you start a download in it; Windows then fetches the
+address you entered. The copy from the Microsoft Store also asks the Store about once a day, through
+Windows, whether there is a new version; you can switch this off under *Settings → About*. Nothing
+is sent to us, and nothing is installed without your consent. Links you click open in your browser. The Microsoft Store and GitHub have
 their own privacy policies for downloading the program.
 
 **Your choices.** Everything can be switched off in Settings. *Settings → Privacy* deletes the stored
@@ -37,7 +39,7 @@ post private information there.
 
 # Gizlilik politikası
 
-*Dynamic Hub ve Microsoft Store'daki "Dynamic Hub HubIsle" için geçerlidir. Son değişiklik: 23 Aralık 2026.*
+*Dynamic Hub ve Microsoft Store'daki "Dynamic Hub HubIsle" için geçerlidir. Son değişiklik: 25 Aralık 2026.*
 
 **Dynamic Hub verilerini geliştiricisine veya başka birine göndermez.** Hesap, reklam, telemetri
 ve bize ait bir sunucu yoktur.
@@ -54,8 +56,10 @@ Programın yalnızca senin bilgisayarında kullandıkları:
 | İşlemci, bellek, ekran kartı, ağ, disk kullanımı, pil | Göstermek için | Yalnızca bellekte |
 | Hata kodları içeren teknik günlük | Sorunları bulmak için | Bilgisayarında. Bildirim, pano içeriği veya dosya adı içermez |
 
-**İnternet.** Program yalnızca sen içinden bir indirme başlattığında bağlanır; yazdığın adresi
-Windows indirir. Tıkladığın bağlantılar tarayıcında açılır. Programı indirirken Microsoft Store ve
+**İnternet.** Program, içinden bir indirme başlattığında bağlanır; yazdığın adresi Windows indirir.
+Microsoft Store'dan kurulan sürüm ayrıca yaklaşık günde bir kez, Windows üzerinden Store'a yeni sürüm olup
+olmadığını sorar; bunu *Ayarlar → Hakkında* bölümünden kapatabilirsin. Bize hiçbir şey gönderilmez
+ve onayın olmadan hiçbir şey kurulmaz. Tıkladığın bağlantılar tarayıcında açılır. Programı indirirken Microsoft Store ve
 GitHub'ın kendi gizlilik politikaları geçerlidir.
 
 **Seçeneklerin.** Hepsi Ayarlar'dan kapatılabilir. *Ayarlar → Gizlilik* saklanan verileri siler.

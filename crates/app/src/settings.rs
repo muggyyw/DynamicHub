@@ -548,6 +548,35 @@ fn advanced(g: &mut Rows, m: &mut Model) {
     confirm(g, m, "adv.reset", "adv.reset.go", "reset", Cmd::ResetSettings);
 }
 
+fn updates(g: &mut Rows, m: &mut Model) {
+    use crate::update::State;
+    let (text, buttons): (String, &[&str]) = match m.update {
+        State::None => {
+            g.row("ab.update", 0.0);
+            return;
+        }
+        State::Unknown => (String::new(), &["up.look"]),
+        State::Looking => (g.ui.t("up.looking").into(), &[]),
+        State::Current => (g.ui.t("up.current").into(), &["up.look"]),
+        State::Available => (g.ui.t("up.new").into(), &["up.go"]),
+        State::Installing(p) => (g.ui.t("up.installing").replace("{}", &hub_core::format::percent(p, m.lang)), &["up.store"]),
+        State::Failed => (g.ui.t("up.failed").into(), &["up.store", "up.look"]),
+    };
+    let w: Vec<f32> = buttons.iter().map(|b| g.ui.button_width(g.ui.t(b), false)).collect();
+    let mut q = g.row_text(g.ui.t("ab.update"), &text, w.iter().map(|w| w + 8.0).sum::<f32>());
+    for (b, w) in buttons.iter().zip(w) {
+        q.take_left(8.0);
+        if g.ui.button(id(b, 0), q.take_left(w), g.ui.t(b), *b == "up.go") {
+            m.go(match *b {
+                "up.go" => Cmd::UpdateInstall,
+                "up.store" => Cmd::Launch(crate::update::PAGE.into(), String::new(), false, "Microsoft Store".into()),
+                _ => Cmd::UpdateLook,
+            });
+        }
+    }
+    g.toggle("ab.update.auto", &mut m.s.update_check);
+}
+
 fn about(g: &mut Rows, m: &mut Model) {
     let q = r(g.x, g.y, 64.0, 64.0);
     mark(g.ui, q);
@@ -556,7 +585,7 @@ fn about(g: &mut Rows, m: &mut Model) {
     g.ui.caption(r(q.right() + 18.0, q.y + 36.0, 400.0, 18.0), &v);
     g.y += 80.0;
     g.row_text(g.ui.t("ab.system"), &win::windows_version(), 0.0);
-    g.row("ab.update", 0.0);
+    updates(g, m);
     if g.buttons("ab.support", &["ab.open"]).is_some() {
         m.go(Cmd::Launch(brand::SUPPORT_URL.into(), String::new(), false, brand::PRODUCT.into()));
     }

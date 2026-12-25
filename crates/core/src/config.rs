@@ -88,6 +88,12 @@ pub struct Settings {
     pub reduced_motion: bool,
     pub idle: IdleContent,
     pub last_tab: Option<WidgetId>,
+    /// Ask the Microsoft Store for a new version once a day (copies from there only).
+    pub update_check: bool,
+    /// Do not offer it again before this time (Unix, milliseconds).
+    pub update_after: u64,
+    /// When the Store last said that this is the newest version.
+    pub update_looked: u64,
     // Position
     pub monitor: MonitorChoice,
     pub dock: Dock,
@@ -161,6 +167,9 @@ impl Default for Settings {
             reduced_motion: false,
             idle: IdleContent::LastTab,
             last_tab: None,
+            update_check: true,
+            update_after: 0,
+            update_looked: 0,
             monitor: MonitorChoice::Primary,
             dock: Dock::Top,
             along: 0.5,

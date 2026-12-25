@@ -6,7 +6,7 @@ Requires Windows, Rust (stable, MSVC) and NSIS 3.
 cargo test --workspace
 cargo build --release -p dynamic-hub --target x86_64-pc-windows-msvc
 New-Item -ItemType Directory -Force dist
-makensis /DVERSION=1.2.0 "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi
+makensis /DVERSION=1.3.0 "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi
 packaging\msix\build.ps1 -Exe target\x86_64-pc-windows-msvc\release\DynamicHub.exe   # optional
 ```
 
@@ -27,7 +27,8 @@ The report, screenshots and installer are attached to the run. A tag such as `v1
    certificate: `signtool sign /fd SHA256 /a /tr <timestamp server> /td SHA256 <file>` for
    the executable *before* building the installer, then for the installer and the MSIX.
    The MSIX `Publisher` must equal the certificate subject. Keep keys outside the repository.
-2. **Updates.** None are checked today, and the About page says so. Adding them needs an
+2. **Updates.** The Store copy offers new versions itself (`update.rs`); `--test-update` shows the
+   question without one. The GitHub copy checks nothing, and its About page says so. Adding it needs an
    HTTPS endpoint with a version manifest signed by an offline key (for example Ed25519)
    whose public half is compiled in, plus a check of the installer's own signature before
    it runs. Do not ship an updater without both.

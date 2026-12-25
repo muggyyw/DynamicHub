@@ -1,8 +1,10 @@
 # Security and privacy review
 
-**No account, no telemetry, no update check. The program itself opens no network
-connection.** The only transfer is a download the user starts, and it is carried out by the Windows
-Background Intelligent Transfer Service.
+**No account, no telemetry. The program itself opens no network connection.** Downloads the user
+starts are carried out by the Windows Background Intelligent Transfer Service. The copy from the
+Microsoft Store asks the Store through Windows about once a day whether there is a new version
+(`StoreContext`, can be switched off); Windows downloads, checks and installs it after the user
+agrees. The copy from GitHub never looks for updates.
 
 | Area | Measure |
 |---|---|

@@ -37,6 +37,7 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
         HubState::Compact => (250.0, 40.0),
         HubState::Multiple => (286.0, 40.0),
         HubState::Expanded => (350.0, if m.acts.primary().is_some_and(|a| a.widget == WidgetId::Media) { 124.0 } else { 104.0 }),
+        HubState::Notification if m.notices.front().is_some_and(|n| n.update) => (350.0, 122.0),
         HubState::Notification => (350.0, if m.notices.front().is_some_and(|n| !n.body.is_empty()) { 80.0 } else { 58.0 }),
         HubState::DragDrop => (280.0, 84.0),
         HubState::Panel(w) => (
@@ -681,7 +682,8 @@ fn notice(ui: &mut Ui, m: &mut Model, q: R) {
     let Some(n) = m.notices.front().cloned() else { return };
     let th = ui.th;
     let name = format!("{} {}", n.source, n.title);
-    if ui.hit(id("notice", 0), q, &name, 24.0) {
+    // A question is answered with its buttons, not by touching it anywhere.
+    if !n.update && ui.hit(id("notice", 0), q, &name, 24.0) {
         m.notices.pop_front();
         if let Some(w) = n.open {
             m.go(Cmd::Open(w));
@@ -704,12 +706,27 @@ fn notice(ui: &mut Ui, m: &mut Model, q: R) {
         if let Some(t) = n.toast {
             m.go(Cmd::ToastDismiss(t));
         }
+        if n.update {
+            m.go(Cmd::UpdateLater);
+        }
     }
     b.w -= 6.0;
     ui.caption(r(b.x, b.y - 1.0, b.w, 16.0), &n.source);
     ui.text(r(b.x, b.y + 15.0, b.w, 19.0), &n.title, Font::BodyStrong, th.text, Al::Left);
     if !n.body.is_empty() {
         ui.text(r(b.x, b.y + 35.0, b.w, 18.0), &n.body.replace('\n', " "), Font::Body, th.text2, Al::Left);
+    }
+    if n.update {
+        let mut c = r(q.x + 12.0, q.bottom() - 42.0, q.w - 24.0, 30.0);
+        let w = (c.w - 8.0) / 2.0;
+        if ui.button(id("notice", 2), c.take_left(w), ui.t("up.later"), false) {
+            m.notices.pop_front();
+            m.go(Cmd::UpdateLater);
+        }
+        if ui.button(id("notice", 3), c.take_right(w), ui.t("up.go"), true) {
+            m.notices.pop_front();
+            m.go(Cmd::UpdateInstall);
+        }
     }
 }
 

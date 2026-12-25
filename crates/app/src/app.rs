@@ -1,7 +1,7 @@
 //! The application: windows, message loop, and the wiring between integrations,
 //! state machine and interface.
 use crate::model::Event;
-use crate::{audio, clip, disk, drop::{self, DropEvent}, gfx::*, jobs, media, model::*, notif, panels, quiet, settings, shell::{self, Pick}, sound, system, uia, ui::*, win::{self, *}};
+use crate::{audio, clip, disk, drop::{self, DropEvent}, gfx::*, jobs, media, model::*, notif, panels, quiet, settings, shell::{self, Pick}, sound, system, uia, ui::*, update, win::{self, *}};
 use hub_core::{
     activity::Activity, anim::{Motion, Spring}, brand, clipboard::{Added, Content, Limits}, config::*, format as f, hotkey::Hotkey,
     i18n::Lang, machine::{HubState, Input}, position::{self, Dock, MonitorChoice}, store, theme::{Color, Theme}, timers::{Kind, Timers},
@@ -147,6 +147,16 @@ struct App {
     unasked: bool,
     /// A shelf file may be left from when keeping it was switched on.
     shelf_file: bool,
+    /// Offer an update that does not exist, to see the question on a test machine.
+    test_update: bool,
+    /// Next look for a new version, and what the last one found.
+    update_at: Option<u64>,
+    found: Option<update::Found>,
+    update_asked: bool,
+    /// The user has not been asked about it yet.
+    offer: bool,
+    /// Title and text of the notice whose time is running.
+    reading: Option<(String, String)>,
     later: VecDeque<Later>,
 }
 
@@ -344,6 +354,7 @@ impl App {
                 dock: s.dock,
                 acts: Default::default(),
                 notices: Default::default(),
+                update: if update::from_store() || args.iter().any(|a| a == "--test-update") { update::State::Unknown } else { Default::default() },
                 media: Default::default(),
                 peaks: Default::default(),
                 audio: Default::default(),
@@ -435,6 +446,12 @@ impl App {
                 shelf_file: true,
                 notif_asked: false,
                 notif_wanted: false,
+                test_update: args.iter().any(|a| a == "--test-update"),
+                update_at: None,
+                found: None,
+                update_asked: false,
+                offer: false,
+                reading: None,
                 later: Default::default(),
             })
         }
@@ -447,6 +464,11 @@ impl App {
             let _ = RegisterPowerSettingNotification(h, &GUID_POWER_SAVING_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         }
         self.hidden = self.m.s.start_hidden && at_login;
+        self.update_at = (self.m.update != update::State::None).then(|| {
+            // Not again on the same day, however often the computer starts.
+            let since = unix().saturating_sub(self.m.s.update_looked);
+            now() + if self.test_update { 1500 } else { update::DAY_MS.saturating_sub(since).max(update::FIRST_MS) }
+        });
         self.probe_shelf();
         let jobs: Vec<Job> = store::load(&file("transfers.json")).0;
         self.next_job = jobs.iter().map(|j| j.id).max().unwrap_or(0) + 1;
@@ -764,6 +786,12 @@ impl App {
         }
     }
 
+    /// How long the notice in front stays; a question needs time for an answer.
+    fn reading_ms(&self) -> u64 {
+        let s = self.m.s.notify_secs as u64;
+        1000 * if self.m.notices.front().is_some_and(|n| n.update) { s.max(30) } else { s }
+    }
+
     fn notify(&mut self, n: Notice) {
         if self.m.s.dnd && !n.important {
             return;
@@ -778,15 +806,100 @@ impl App {
         let at = if n.important { self.m.notices.len().min(1) } else { self.m.notices.len() };
         self.m.notices.insert(at, n);
         if self.notice_until.is_none() {
-            self.notice_until = Some(now() + self.m.s.notify_secs as u64 * 1000);
+            self.notice_until = Some(now() + self.reading_ms());
         }
         self.hub.dirty = true;
     }
 
     fn own(&mut self, icon: &'static str, title: String, body: String, open: Option<WidgetId>, important: bool) {
-        self.notify(Notice { icon, image: None, source: brand::PRODUCT.into(), title, body, open, important, toast: None });
+        self.notify(Notice { icon, image: None, source: brand::PRODUCT.into(), title, body, open, important, toast: None, update: false });
         if important && self.m.s.sounds {
             sound::play(self.m.s.sound, self.m.s.sound_volume);
+        }
+    }
+
+    // ----- new versions -----
+
+    /// `asked`: by the user just now, who wants to hear about a failure too.
+    fn look_for_update(&mut self, asked: bool) {
+        if self.m.update.installing() {
+            return;
+        }
+        self.update_asked = asked;
+        // Until the answer comes, this is when to stop waiting for it.
+        self.update_at = Some(now() + update::PATIENCE_MS);
+        self.m.update = update::State::Looking;
+        update::look(&self.bus, self.hub.hwnd);
+        self.redraw();
+    }
+
+    /// Asks about the new version once nothing else has the user's attention.
+    fn offer_update(&mut self) {
+        let free = matches!(self.hub.state, HubState::Idle | HubState::Compact | HubState::Multiple);
+        if !self.offer || !free || self.m.s.dnd || self.set.is_some() || self.hub.drag.is_some() || !self.m.notices.is_empty() {
+            return;
+        }
+        self.offer = false;
+        let (title, body) = (self.m.t("up.new").into(), self.m.t("up.ask").into());
+        self.notify(Notice { icon: "download", image: None, source: brand::PRODUCT.into(), title, body, open: None, important: false, toast: None, update: true });
+    }
+
+    fn updated(&mut self, a: update::Answer) {
+        use update::{Answer, State};
+        if !matches!(a, Answer::Progress(_)) {
+            self.update_at = Some(now() + update::DAY_MS);
+            if self.m.update.installing() && self.m.hub.panel().is_none() {
+                self.activatable(false);
+            }
+        }
+        match a {
+            Answer::Checked(found) => {
+                if self.m.update.installing() {
+                    return;
+                }
+                self.found = found;
+                if self.found.is_some() || self.test_update {
+                    self.m.update = State::Available;
+                    self.offer = unix() >= self.m.s.update_after;
+                } else {
+                    self.m.update = State::Current;
+                    self.m.s.update_looked = unix();
+                    self.save_at = Some(now() + 500);
+                }
+            }
+            Answer::Progress(p) => {
+                if self.m.update.installing() {
+                    self.m.update = State::Installing(p.clamp(0.0, 1.0));
+                }
+            }
+            Answer::Cancelled => self.m.update = State::Available,
+            Answer::Done => {
+                self.found = None;
+                self.m.update = State::Current;
+                let (t, d) = (self.m.t("up.done").into(), self.m.t("up.done.d").into());
+                self.own("check", t, d, None, false);
+            }
+            Answer::Failed if self.m.update.installing() => {
+                self.m.update = State::Failed;
+                let t = self.m.t("up.failed").into();
+                self.own("triangle-alert", t, String::new(), None, true);
+                self.exec(Cmd::Launch(update::PAGE.into(), String::new(), false, "Microsoft Store".into()));
+            }
+            Answer::Failed if self.test_update => self.updated(Answer::Checked(None)),
+            Answer::Failed => {
+                self.update_at = Some(now() + update::RETRY_MS);
+                // What was found earlier is still there, and nobody needs to hear about a look of ours that failed.
+                self.m.update = if self.found.is_some() { State::Available } else if self.update_asked { State::Failed } else { State::Unknown };
+            }
+        }
+    }
+
+    /// Windows lets only a window that may come to the front show its dialogs there.
+    fn activatable(&self, on: bool) {
+        unsafe {
+            let (h, no) = (self.hub.hwnd, WS_EX_NOACTIVATE.0 as isize);
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, if on { ex & !no } else { ex | no });
         }
     }
 
@@ -814,13 +927,23 @@ impl App {
             self.own("calendar", r.title, when, Some(WidgetId::Calendar), true);
             self.save("reminders");
         }
+        if self.update_at.is_some_and(|u| u <= t) {
+            self.update_at = Some(t + update::DAY_MS);
+            if self.m.update == update::State::Looking {
+                self.updated(update::Answer::Failed);
+            } else if self.m.s.update_check {
+                self.look_for_update(false);
+            }
+        }
         if self.notice_until.is_some_and(|u| u <= t) {
             // Reading takes as long as it takes: hold while the pointer is on it.
             if self.hub.drag.is_some() || self.hub.ui.mouse.is_some() && self.hub.state == HubState::Notification {
                 self.notice_until = Some(t + 1000);
             } else {
-                self.m.notices.pop_front();
+                let gone = self.m.notices.pop_front();
                 self.notice_until = None;
+                // The question was covered by a panel or hidden by a game: ask again afterwards.
+                self.offer |= gone.is_some_and(|n| n.update) && self.hub.state != HubState::Notification;
             }
         }
         if self.collapse_at.is_some_and(|c| c <= t) {
@@ -995,6 +1118,7 @@ impl App {
                 }
             }
             Event::Shelf(v) => v.into_iter().for_each(|(p, i)| self.m.shelf.learn(&p, i)),
+            Event::Update(a) => self.updated(a),
             Event::LaunchFailed(n) => {
                 let s = self.m.t("launch.failed").replace("{}", &n);
                 self.own("triangle-alert", s, String::new(), None, true);
@@ -1035,6 +1159,7 @@ impl App {
                         important: self.m.s.notify_priority.contains(&t.app),
                         source: t.app,
                         toast: Some(t.id),
+                        update: false,
                     });
                 }
             }
@@ -1508,6 +1633,35 @@ impl App {
                     a.m.s.shortcuts.push(Shortcut { name, target: text(p), args: String::new(), track: false });
                     a.apply(true);
                 });
+            }
+            Cmd::UpdateLook => self.look_for_update(true),
+            Cmd::UpdateLater => {
+                self.m.s.update_after = unix() + 3 * update::DAY_MS;
+                self.save("settings");
+            }
+            Cmd::UpdateInstall => {
+                if self.m.update.installing() {
+                    return;
+                }
+                self.offer = false;
+                self.m.notices.retain(|n| !n.update);
+                self.m.update = update::State::Installing(0.0);
+                // What is not saved yet must not wait for Windows to close the program.
+                self.save("settings");
+                match self.found.clone() {
+                    Some(f) => {
+                        let owner = self.set.as_ref().map_or(self.hub.hwnd, |s| s.hwnd);
+                        let bus = self.bus.clone();
+                        self.activatable(true);
+                        self.later.push_back(Box::new(move || {
+                            let _ = unsafe { SetForegroundWindow(owner) };
+                            if !update::install(&bus, owner, &f) {
+                                with(|a| a.updated(update::Answer::Failed));
+                            }
+                        }));
+                    }
+                    None => self.updated(update::Answer::Failed),
+                }
             }
             Cmd::OpenLogs => {
                 log("app", "log folder opened");
@@ -1997,7 +2151,7 @@ impl App {
         let (dt, sec) = local();
         let minute = 60_000 - sec as u64 * 1000 + 30;
         at(self.m.reminders.next_deadline().map(|d| ((d - dt.minutes()).max(0) as u64 * 60_000).saturating_sub(sec as u64 * 1000) + 30));
-        for d in [self.notice_until, self.collapse_at, self.hover_at, self.save_at] {
+        for d in [self.notice_until, self.collapse_at, self.hover_at, self.save_at, self.update_at] {
             at(d.map(|d| d.saturating_sub(t)));
         }
         if self.hub.state.visible() {
@@ -2060,10 +2214,17 @@ impl App {
             self.main_click();
         }
         self.m.acts.tick(now());
+        self.offer_update();
+        // Each notice gets its full time, also when the one before was closed early.
+        let front = self.m.notices.front().map(|n| (n.title.clone(), n.body.clone()));
+        if front != self.reading {
+            self.reading = front;
+            self.notice_until = None;
+        }
         if self.m.notices.is_empty() {
             self.notice_until = None;
         } else if self.notice_until.is_none() {
-            self.notice_until = Some(now() + self.m.s.notify_secs as u64 * 1000);
+            self.notice_until = Some(now() + self.reading_ms());
         }
         let kept = self.m.kept_tab();
         self.m.acts.prefer(kept, now());

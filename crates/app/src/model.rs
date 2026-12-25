@@ -130,6 +130,8 @@ pub struct Notice {
     pub important: bool,
     /// Windows notification to remove when dismissed.
     pub toast: Option<u32>,
+    /// Offers the new version, with buttons.
+    pub update: bool,
 }
 
 #[derive(Debug)]
@@ -207,6 +209,7 @@ pub enum Event {
     TaskStarted(Task),
     TaskEnded(u32, Option<u32>),
     LaunchFailed(String),
+    Update(crate::update::Answer),
     /// What became of the files on the shelf.
     Shelf(Vec<(String, hub_core::shelf::Info)>),
 }
@@ -287,6 +290,10 @@ pub enum Cmd {
     Import,
     PickShortcut(bool),
     OpenLogs,
+    UpdateLook,
+    UpdateInstall,
+    /// Not now: ask again in a few days.
+    UpdateLater,
     ClearData,
     ResetSettings,
     Quit,
@@ -324,6 +331,7 @@ pub struct Model {
     pub dock: Dock,
     pub acts: ActivityManager,
     pub notices: VecDeque<Notice>,
+    pub update: crate::update::State,
     pub media: Media,
     pub peaks: VecDeque<f32>,
     pub audio: Audio,

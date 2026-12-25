@@ -392,6 +392,16 @@ Check 'Frame times while animating' {
   ($f | ForEach-Object { ($_.Line -split '\] ')[1] }) -join '; '
 }
 
+Check 'A new version is offered; later means later' {
+  Quit; Launch @('--test-update'); Away; [void](Need (Hub) 'Update'); Start-Sleep -Milliseconds 700; Shot '65-update-question'; $t = 'A new version is available'; [void](Need (Hub) $t)
+  Press (Hub) 'Later'; Start-Sleep 1; Assert (-not (Find (Hub) 'Update')) 'still asking'
+  $a = (Get-Content "$data\settings.json" -Raw | ConvertFrom-Json).update_after; Assert ($a -gt [DateTimeOffset]::UtcNow.AddDays(2).ToUnixTimeMilliseconds()) "stored: $a"
+  Quit; Launch @('--test-update'); Away; Start-Sleep 3; Assert (-not (Find (Hub) 'Update')) 'asked again at once'
+  Start-Process $exe '--settings'; Assert (Until { (SettingsWindow) -ne [IntPtr]::Zero }) 'no window'; Press (SettingsWindow) 'About'; Start-Sleep -Milliseconds 400; Shot '66-update-page'; [void](Need (SettingsWindow) 'Update')
+}
+Check 'An installation from GitHub does not ask the Store' {
+  Quit; Launch @('--settings'); Press (SettingsWindow) 'About'; Start-Sleep -Milliseconds 400; Assert (-not (Find (SettingsWindow) 'Check now')) 'offers it'; [void](Need (SettingsWindow) '*Run a newer installer*' $true); Quit; Launch; Away
+}
 Check 'Pictures in the middle of an animation (half speed)' {
   Configure @{ speed = 0.5; align = 'center' }
   Key $CTRL, $ALT, $SPACE; foreach ($k in 1..4) { Shot "70-opening-$k" }; Start-Sleep 1; Shot '71-open'
