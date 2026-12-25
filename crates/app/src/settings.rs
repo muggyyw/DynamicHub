@@ -342,6 +342,9 @@ fn activities(g: &mut Rows, m: &mut Model) {
         let mut on = w.enabled;
         if g.ui.toggle(id("w.on", i), q.take_right(46.0), name, &mut on) {
             m.s.widgets[i].enabled = on;
+            if on && w.id == WidgetId::Notifications {
+                m.go(Cmd::ToastAccess);
+            }
             g.dirty = true;
         }
         let c = g.ui.th.text;

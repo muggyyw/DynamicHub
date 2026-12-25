@@ -9,6 +9,8 @@ use windows::{
     UI::Notifications::{Management::*, *},
 };
 
+/// How often to look whether permission was given in the Windows settings.
+const RECHECK: Duration = Duration::from_secs(4);
 /// Failed readings in a row before the hub says so.
 const PATIENCE: u32 = 4;
 
@@ -36,6 +38,7 @@ pub fn start(bus: Bus) -> SyncSender<Msg> {
 /// Shows the Windows consent prompt if needed. Windows requires this to be called on
 /// the interface thread; the answer arrives later.
 pub fn ask(tx: &SyncSender<Msg>) {
+    log("notifications", "asking Windows for permission");
     let tx = tx.clone();
     let r = (|| {
         UserNotificationListener::Current()?.RequestAccessAsync()?.when(move |r| {
@@ -64,6 +67,7 @@ fn run(bus: &Bus, rx: &Receiver<Msg>, wake: &SyncSender<Msg>) -> Result<()> {
     let mut ids: Option<Vec<u32>> = None;
     let mut event: Option<i64> = None;
     let mut tried = false;
+    let mut told = None;
     let mut failed = 0;
     loop {
         if state == Access::Allowed && !tried {
@@ -77,6 +81,7 @@ fn run(bus: &Bus, rx: &Receiver<Msg>, wake: &SyncSender<Msg>) -> Result<()> {
             log("notifications", if event.is_some() { "event driven" } else { "no change events; checking every second" });
         }
         if state == Access::Allowed {
+            told = Some(state);
             // The Windows service behind this restarts now and then: keep trying.
             match read(&l, &mut icons) {
                 Ok(list) => {
@@ -99,13 +104,26 @@ fn run(bus: &Bus, rx: &Receiver<Msg>, wake: &SyncSender<Msg>) -> Result<()> {
                     }
                 }
             }
-        } else if ids.take().is_some() || !tried {
+        } else if ids.take().is_some() || told != Some(state) {
+            told = Some(state);
+            log("notifications", format_args!("permission: {state:?}"));
             bus.send(Event::Toasts(state, vec![]));
         }
         let m = if state == Access::Allowed && (event.is_none() || failed > 0) {
             match rx.recv_timeout(Duration::from_secs(if failed < PATIENCE { 1 } else { 10 })) {
                 Ok(m) => m,
                 Err(RecvTimeoutError::Timeout) => Msg::Check,
+                Err(_) => return Ok(()),
+            }
+        } else if state != Access::Allowed {
+            match rx.recv_timeout(RECHECK) {
+                Ok(m) => m,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Ok(s) = l.GetAccessStatus() {
+                        state = access(s);
+                    }
+                    Msg::Check
+                }
                 Err(_) => return Ok(()),
             }
         } else {

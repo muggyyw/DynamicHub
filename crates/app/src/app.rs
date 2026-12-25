@@ -91,6 +91,8 @@ struct App {
     media: Option<SyncSender<MediaCmd>>,
     audio: Option<audio::Handle>,
     notif: Option<SyncSender<notif::Msg>>,
+    /// Permission was asked for, or its absence mentioned, since the program started.
+    notif_asked: bool,
     sys: SyncSender<system::Msg>,
     shell: SyncSender<shell::Want>,
     dl: Option<SyncSender<DlCmd>>,
@@ -387,6 +389,7 @@ impl App {
                 high_surrogate: None,
                 trace: args.iter().any(|a| a == "--trace-frames"),
                 low_warned: false,
+                notif_asked: false,
                 later: Default::default(),
             })
         }
@@ -947,6 +950,11 @@ impl App {
 
     fn toasts(&mut self, a: Access, list: Vec<Toast>) {
         self.m.access = a;
+        // Switched on, but Windows was never asked or its question was closed.
+        if a == Access::Unknown && !std::mem::replace(&mut self.notif_asked, true) {
+            let (t, d) = (self.m.t("nt.ask").into(), self.m.t("nt.ask.go").into());
+            self.own("bell", t, d, Some(WidgetId::Notifications), false);
+        }
         if a == Access::Allowed {
             if let Some(seen) = &self.seen_toasts {
                 let new: Vec<Toast> = list.iter().filter(|t| !seen.contains(&t.id) && !self.m.s.notify_blocked.contains(&t.app)).take(5).cloned().collect();
@@ -1370,6 +1378,7 @@ impl App {
                 self.tell(notif::Msg::Clear);
             }
             Cmd::ToastAccess => {
+                self.notif_asked = true;
                 if self.notif.is_none() {
                     self.apply(true);
                 }

@@ -103,6 +103,13 @@ try {
   function Heard { @(Get-Content "$data\diagnostics.log" | Select-String '\[sound\]').Count }
   $before = Heard; Toast 'Yalnızca hub' 'Windows bildirimi kapalı'; Start-Sleep 2; Shot 'store-only-hub' $false; Start-Sleep 1
   Say "sound attempts of the hub: $before before, $(Heard) after one notification"; Log-Tail 'only hub'
+  # 4. Permission: missing at the start, given later in Windows, and asked for from the list of widgets.
+  function Permit($v) { foreach ($r in 'HKCU:', 'HKLM:') { $c = "$r\$consent\$($p.PackageFamilyName)"; if ($v) { New-Item $c -Force | Out-Null; Set-ItemProperty $c Value $v } else { Remove-Item $c -Recurse -Force -ErrorAction SilentlyContinue } } }
+  Stop-Hub; Permit $null; Start-Hub; Start-Sleep 1; Shot 'store-permission-missing' $false
+  Stop-Hub; Permit 'Deny'; Start-Hub; Start-Sleep 2; Permit 'Allow'; Start-Sleep 7
+  Toast 'İzin sonradan verildi' 'Yeniden başlatmadan'; Start-Sleep 2; Shot 'store-permission-later' $false; Log-Tail 'permission given later'
+  Stop-Hub; Permit $null; $s = Get-Content $f -Raw | ConvertFrom-Json; ($s.widgets | Where-Object { $_.id -eq 'notifications' }).enabled = $false; [IO.File]::WriteAllText($f, ($s | ConvertTo-Json -Depth 8)); Start-Hub
+  Keys 0x11, 0x12, 0x20; Press (Hub) 'Ayarlar'; [void](Wait-For { (Win) -ne [IntPtr]::Zero }); Press (Win) 'Etkinlikler'; Press (Win) 'Bildirimler'; Start-Sleep 5; Shot 'store-permission-asked' $false; Log-Tail 'switched on in the list'
 } catch { Say "FAILED: $_"; Shot 'store-failed' $false } finally { Stop-Hub; Remove-AppxPackage $p }
 if ($Certify) {
   $w = [Diagnostics.Stopwatch]::StartNew(); $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"

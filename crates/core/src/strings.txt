@@ -204,6 +204,7 @@ nt.new = New notification | Yeni bildirim
 nt.hidden = Content hidden | İçerik gizli
 nt.ask = Permission needed | İzin gerekiyor
 nt.ask.hint = Windows asks once whether the hub may read notifications. They never leave this PC. | Windows, hub'ın bildirimleri okuyup okuyamayacağını bir kez sorar. Bildirimler bu bilgisayardan çıkmaz.
+nt.ask.go = Click here to see notifications in the hub. | Bildirimleri hub'da görmek için buraya tıklayın.
 nt.allow = Continue | Devam et
 nt.denied = Access is turned off | Erişim kapalı
 nt.denied.hint = Allow notification access for the hub in Windows settings. | Windows ayarlarında hub için bildirim erişimine izin verin.
