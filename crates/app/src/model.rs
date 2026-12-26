@@ -2,7 +2,7 @@
 //! ever talk to this through `Event`s, which keeps them independent of each other.
 use crate::gfx::Img;
 use hub_core::{
-    activity::ActivityManager, clipboard::History, config::Settings, datetime::Date, discord::{Clip, Voice}, mixer::{self, Owner}, i18n::Lang, machine::HubMachine, position::Dock,
+    activity::ActivityManager, clipboard::History, config::Settings, datetime::Date, discord::{Clip, Person, Voice}, mixer::{self, Owner}, i18n::Lang, machine::HubMachine, position::Dock,
     reminders::Reminders, shelf::Shelf, theme::Theme, timers::Timers,
     transfer::{Collision, Job, Outcome, Plan, Progress, Rate}, widgets::WidgetId,
 };
@@ -407,6 +407,13 @@ impl Model {
             Link::On(v) => Some(v),
             _ => None,
         }
+    }
+    /// Picture of someone in the voice channel, requested on first use.
+    pub fn face(&mut self, p: &Person) -> Option<Img> {
+        if p.avatar.is_empty() || !self.s.discord_avatars {
+            return None;
+        }
+        self.icon(&format!("dc:{}", p.avatar))
     }
     /// The volume of the program whose media is shown. A program can have several
     /// controls; they are moved together.

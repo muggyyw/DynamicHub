@@ -1,6 +1,6 @@
 //! Content of the capsule in every state, and of each widget panel.
 use crate::{gfx::*, model::*, ui::*, win};
-use hub_core::{clipboard::Content, config::IdleContent, datetime::{Date, DateTime}, discord::Voice, format as f, machine::HubState, shelf::Info,
+use hub_core::{clipboard::Content, config::IdleContent, datetime::{Date, DateTime}, discord::{Person, Voice}, format as f, machine::HubState, shelf::Info,
     theme::Color, timers::Kind, transfer::{Collision, Op}, widgets::WidgetId};
 
 pub const TABS_H: f32 = 34.0;
@@ -34,11 +34,12 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
                 IdleContent::DateTime => (base.max(measure(&idle_text(m), Font::BodyStrong) + 64.0), 30.0),
             }
         }
-        HubState::Compact => (250.0, 40.0),
-        HubState::Multiple => (286.0, 40.0),
+        HubState::Compact => (250.0, 40.0 + faces_height(m)),
+        HubState::Multiple => (286.0, 40.0 + faces_height(m)),
         HubState::Expanded => (350.0, match m.acts.primary().map(|a| a.widget) {
             Some(WidgetId::Media) if m.player_volume().is_some() => 158.0,
             Some(WidgetId::Media) => 124.0,
+            Some(WidgetId::Discord) => 104.0 + faces_height(m),
             _ => 104.0,
         }),
         HubState::Notification if m.notices.front().is_some_and(|n| n.update) => (350.0, 122.0),
@@ -287,7 +288,66 @@ fn work(m: &Model) -> Option<(Option<f32>, String, String)> {
     m.tasks.first().map(|t| (None, t.name.clone(), f::clock((win::unix().saturating_sub(t.started)) / 1000)))
 }
 
+/// Room for the people below the name of their channel.
+fn faces_height(m: &Model) -> f32 {
+    let some = m.acts.primary().is_some_and(|a| a.widget == WidgetId::Discord) && m.voice().and_then(|v| v.channel.as_ref()).is_some_and(|c| !c.people.is_empty());
+    if some { 36.0 } else { 0.0 }
+}
+
+pub fn people_visible(m: &Model, s: HubState) -> bool {
+    match s {
+        HubState::Panel(w) => w == WidgetId::Discord,
+        HubState::Compact | HubState::Multiple | HubState::Expanded => faces_height(m) > 0.0,
+        _ => false,
+    }
+}
+
+/// How many of `n` people are drawn where `room` fit; the rest becomes a number.
+fn faces_shown(n: usize, room: usize) -> usize {
+    if n <= room { n } else { room.saturating_sub(1) }
+}
+
+/// One person: picture or initial, a ring while speaking, a mark while silent.
+fn face(ui: &mut Ui, m: &mut Model, i: Id, p: &Person, q: R) {
+    let th = ui.th;
+    let round = q.w / 2.0;
+    match m.face(p) {
+        Some(im) => ui.p.image(q, &im, round),
+        None => {
+            ui.p.fill(q, round, th.elevated);
+            let c: String = p.name.chars().find(|c| c.is_alphanumeric()).into_iter().flat_map(char::to_uppercase).collect();
+            ui.p.text(q, &c, Font::Caption, th.text2, Al::Center);
+        }
+    }
+    let a = ui.anim(i, 2, p.speaking as u8 as f32, ui.motion.content());
+    if a > 0.0 {
+        ui.p.stroke(q.inset(-2.0), round + 2.0, 2.0, th.success.fade(a));
+    }
+    if p.muted {
+        let b = r(q.right() - 10.0, q.bottom() - 10.0, 13.0, 13.0);
+        ui.p.fill(b, 6.5, th.background);
+        ui.p.icon(b, if p.deaf { "headphone-off" } else { "mic-off" }, 9.0, th.error);
+    }
+}
+
+/// The people in the voice channel side by side.
+fn faces(ui: &mut Ui, m: &mut Model, q: R) {
+    const SIZE: f32 = 24.0;
+    const STEP: f32 = 32.0;
+    let Some(c) = m.voice().and_then(|v| v.channel.clone()) else { return };
+    let n = faces_shown(c.people.len(), ((q.w + STEP - SIZE) / STEP) as usize);
+    let at = |i: usize| r(q.x + i as f32 * STEP, q.cy() - SIZE / 2.0, SIZE, SIZE);
+    for (i, p) in c.people.iter().take(n).enumerate() {
+        face(ui, m, id("face", i), p, at(i));
+    }
+    if n < c.people.len() {
+        ui.text(at(n), &format!("+{}", c.people.len() - n), Font::Caption, ui.th.text2, Al::Center);
+    }
+}
+
 fn compact(ui: &mut Ui, m: &mut Model, q: R) {
+    let whole = q;
+    let q = r(q.x, q.y, q.w, q.h - faces_height(m));
     let Some(a) = m.acts.primary().cloned() else { return };
     let others = m.acts.secondary().iter().map(|a| a.widget).collect::<Vec<_>>();
     let mut full = q;
@@ -303,9 +363,9 @@ fn compact(ui: &mut Ui, m: &mut Model, q: R) {
         if others.len() > 1 {
             ui.p.fill(r(c.right() - 7.0, c.y + 1.0, 7.0, 7.0), 3.5, ui.th.accent);
         }
-        ui.hit(id("main", 0), full, ui.t("open_activity"), 20.0);
+        ui.hit(id("main", 0), r(full.x, full.y, full.w, whole.h), ui.t("open_activity"), 20.0);
     } else {
-        ui.hit_all(id("main", 0), full, ui.t("open_activity"), m.s.radius);
+        ui.hit_all(id("main", 0), whole, ui.t("open_activity"), m.s.radius);
     }
     let mut b = r(full.x + 9.0, full.y, full.w - 9.0 - if others.is_empty() { 14.0 } else { 4.0 }, full.h);
     let lead = b.take_left(24.0).center(24.0, 24.0);
@@ -397,6 +457,7 @@ fn compact(ui: &mut Ui, m: &mut Model, q: R) {
             ui.text(r(t.x + 18.0, t.y, t.w - 18.0, t.h), &n, Font::Caption, th.text2, Al::Right);
             b.w -= 6.0;
             ui.text(b, &name, Font::BodyStrong, th.text, Al::Left);
+            faces(ui, m, r(whole.x + 14.0, q.bottom() - 2.0, whole.w - 28.0, 28.0));
         }
         WidgetId::Shelf => {
             ui.p.icon(lead, "inbox", 16.0, th.accent);
@@ -417,6 +478,7 @@ enum Bit {
     /// Progress, with an icon inside.
     Ring(f32, Color, Option<&'static str>),
     Art,
+    Face(usize),
     Wave,
     Bar(f32),
     Mark,
@@ -430,7 +492,7 @@ impl Bit {
             Self::Strong(_) => 16.0,
             Self::Small(..) => 14.0,
             Self::Ring(..) => 24.0,
-            Self::Art => 28.0,
+            Self::Art | Self::Face(_) => 28.0,
             Self::Wave => 18.0,
             Self::Bar(_) => 58.0,
         }
@@ -540,6 +602,11 @@ fn upright_bits(m: &Model, s: HubState) -> Vec<Bit> {
             if let Some((x, c)) = m.voice().and_then(|x| Some((x, x.channel.as_ref()?))) {
                 let (icon, col) = voice_icon(x, &th);
                 v.extend([Bit::Icon(icon, col), Bit::Small(c.people.len().to_string(), th.text)]);
+                let n = faces_shown(c.people.len(), 6);
+                v.extend((0..n).map(Bit::Face));
+                if n < c.people.len() {
+                    v.push(Bit::Small(format!("+{}", c.people.len() - n), th.text2));
+                }
             }
         }
         WidgetId::Shelf => v.extend([Bit::Icon("inbox", th.accent), Bit::Strong(m.shelf.items.len().to_string())]),
@@ -605,6 +672,11 @@ fn upright(ui: &mut Ui, m: &mut Model, s: HubState, q: R) {
             Bit::Art => {
                 if let Some(s) = m.media.now() {
                     art(ui, s, c.center(28.0, 28.0), 7.0);
+                }
+            }
+            Bit::Face(i) => {
+                if let Some(p) = m.voice().and_then(|v| v.channel.as_ref()?.people.get(i).cloned()) {
+                    face(ui, m, id("upface", i), &p, c.center(24.0, 24.0));
                 }
             }
             Bit::Wave => {
@@ -687,7 +759,9 @@ fn expanded(ui: &mut Ui, m: &mut Model, q: R) {
             let w = ui.p.g.measure(&n, Font::Caption) + 6.0;
             ui.text(t.take_right(w), &n, Font::Caption, th.text2, Al::Right);
             ui.text(t, &c.name, Font::BodyStrong, th.text, Al::Left);
-            voice_row(ui, m, r(b.x, b.y + 32.0, b.w, 38.0), false);
+            faces(ui, m, r(b.x + 2.0, b.y + 28.0, b.w - 4.0, 28.0));
+            let down = faces_height(m);
+            voice_row(ui, m, r(b.x, b.y + 32.0 + down, b.w, 38.0), false);
         }
         WidgetId::Shelf => {
             let t = ui.t("shelf.count").replace("{}", &m.shelf.items.len().to_string());
@@ -967,14 +1041,10 @@ fn discord(ui: &mut Ui, m: &mut Model, mut q: R) {
             if !ui.visible(c) {
                 continue;
             }
-            let dot = c.take_left(30.0).center(22.0, 22.0);
-            ui.p.fill(dot, 11.0, th.elevated);
-            ui.p.icon(dot, "user", 12.0, th.text2);
-            let a = ui.anim(id("dcspeak", i), 2, p.speaking as u8 as f32, ui.motion.content());
-            if a > 0.0 {
-                ui.p.stroke(dot, 11.0, 2.0, th.success.fade(a));
-            }
-            c.take_left(4.0);
+            let dot = c.take_left(30.0).center(24.0, 24.0);
+            // The marks are at the end of the line here.
+            face(ui, m, id("dcface", i), &Person { muted: false, ..p.clone() }, dot);
+            c.take_left(6.0);
             if p.deaf {
                 ui.p.icon(c.take_right(22.0), "headphone-off", 13.0, th.error);
             }

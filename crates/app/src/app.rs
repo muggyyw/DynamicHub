@@ -571,6 +571,7 @@ impl App {
             self.tell_discord(discord::Msg::Stop);
             self.discord = None;
             self.m.discord = Link::Off;
+            self.m.icons.retain(|k, _| !k.starts_with("dc:"));
             self.watching = false;
         }
         match app {
@@ -1162,6 +1163,10 @@ impl App {
             Event::Discord(l) => {
                 // Nothing may arrive late from a connection that was switched off.
                 if self.discord.is_some() {
+                    // Forgotten with the connection, and asked for again with the next.
+                    if !matches!(l, Link::On(_)) {
+                        self.m.icons.retain(|k, _| !k.starts_with("dc:"));
+                    }
                     self.m.discord = l;
                 }
             }
@@ -1684,6 +1689,7 @@ impl App {
                 let n = shell::app_display_name(&id);
                 shell::launch(&self.bus, format!("{}{id}", shell::APP_PREFIX), String::new(), false, n);
             }
+            Cmd::WantIcon(k) if k.starts_with("dc:") => discord::picture(&self.bus, &k[3..], self.test_discord),
             Cmd::WantIcon(k) => {
                 let _ = self.shell.try_send(shell::Want::Icon(k));
             }
@@ -2430,7 +2436,7 @@ impl App {
             let apps = self.m.toasts.iter().map(|t| t.app_id.clone()).collect();
             quiet::want(quiet, apps, move || bus.send(Event::Quiet));
         }
-        let watching = state == HubState::Panel(WidgetId::Discord);
+        let watching = panels::people_visible(&self.m, state);
         if watching != self.watching && self.discord.is_some() {
             self.watching = watching;
             self.tell_discord(discord::Msg::Watch(watching));

@@ -59,6 +59,8 @@ pub fn form(fields: &[(&str, &str)]) -> String {
 pub struct Person {
     pub id: String,
     pub name: String,
+    /// Where Discord keeps the picture: `user/version`. Empty without one.
+    pub avatar: String,
     pub muted: bool,
     pub deaf: bool,
     pub speaking: bool,
@@ -118,12 +120,20 @@ fn yes(v: &Value) -> bool {
     v.as_bool().unwrap_or(false)
 }
 
+/// The two become part of an address, so nothing but the expected characters passes.
+fn avatar(id: &str, hash: &Value) -> String {
+    let h = hash.as_str().unwrap_or_default();
+    let ok = (1..=64).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    if ok { format!("{id}/{h}") } else { String::new() }
+}
+
 fn person(v: &Value) -> Option<Person> {
     let (u, s) = (&v["user"], &v["voice_state"]);
     let id = text(&u["id"]);
     let name = [&v["nick"], &u["global_name"], &u["username"]].into_iter().map(text).find(|n| !n.trim().is_empty())?;
+    let avatar = avatar(&id, &u["avatar"]);
     let deaf = yes(&s["self_deaf"]) || yes(&s["deaf"]);
-    Some(Person { muted: deaf || yes(&s["self_mute"]) || yes(&s["mute"]) || yes(&s["suppress"]), deaf, speaking: false, id, name }).filter(|p| !p.id.is_empty())
+    Some(Person { muted: deaf || yes(&s["self_mute"]) || yes(&s["mute"]) || yes(&s["suppress"]), deaf, speaking: false, id, name, avatar }).filter(|p| !p.id.is_empty())
 }
 
 impl Client {
@@ -418,6 +428,14 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(c.play(&s[0])["args"], json!({"sound_id":"1"}));
         assert_eq!(c.play(&s[1])["args"], json!({"sound_id":"2","guild_id":"9"}));
+    }
+
+    #[test]
+    fn pictures_have_safe_addresses() {
+        assert_eq!(avatar("12", &json!("a_9f")), "12/a_9f");
+        for (id, h) in [("12", json!(null)), ("12", json!("../x")), ("12", json!("")), ("1/2", json!("ab")), ("", json!("ab")), ("12", json!("a?b"))] {
+            assert_eq!(avatar(id, &h), "");
+        }
     }
 
     #[test]

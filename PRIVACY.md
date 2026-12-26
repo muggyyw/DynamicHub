@@ -23,7 +23,8 @@ What the program uses, only on your computer:
 **Internet.** The program connects when you start a download in it; Windows then fetches the
 address you entered. If you set up Discord, it talks to the Discord program on your computer, and
 connects to discord.com only to sign in to the application you created there and to renew that
-permission about once a week. The copy from the Microsoft Store also asks the Store about once a day, through
+permission about once a week. The profile pictures of the people in your voice channel come from
+Discord's picture server, cdn.discordapp.com; you can switch them off. The copy from the Microsoft Store also asks the Store about once a day, through
 Windows, whether there is a new version; you can switch this off under *Settings → About*. Nothing
 is sent to us, and nothing is installed without your consent. Links you click open in your browser. The Microsoft Store and GitHub have
 their own privacy policies for downloading the program.
@@ -62,7 +63,8 @@ Programın yalnızca senin bilgisayarında kullandıkları:
 
 **İnternet.** Program, içinden bir indirme başlattığında bağlanır; yazdığın adresi Windows indirir.
 Discord'u kurarsan bilgisayarındaki Discord programıyla konuşur; discord.com'a yalnızca orada
-oluşturduğun uygulamayla oturum açmak ve bu izni haftada bir kadar yenilemek için bağlanır.
+oluşturduğun uygulamayla oturum açmak ve bu izni haftada bir kadar yenilemek için bağlanır. Ses kanalındaki kişilerin profil resimleri
+Discord'un resim sunucusundan (cdn.discordapp.com) gelir; kapatabilirsin.
 Microsoft Store'dan kurulan sürüm ayrıca yaklaşık günde bir kez, Windows üzerinden Store'a yeni sürüm olup
 olmadığını sorar; bunu *Ayarlar → Hakkında* bölümünden kapatabilirsin. Bize hiçbir şey gönderilmez
 ve onayın olmadan hiçbir şey kurulmaz. Tıkladığın bağlantılar tarayıcında açılır. Programı indirirken Microsoft Store ve

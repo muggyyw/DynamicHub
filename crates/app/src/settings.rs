@@ -477,6 +477,7 @@ fn discord(g: &mut Rows, m: &mut Model) {
         }
     }
     g.toggle("dc.messages", &mut m.s.discord_notify);
+    g.toggle("dc.avatars", &mut m.s.discord_avatars);
     let app = m.s.discord_app.clone();
     let b = g.ui.t("dc.remove");
     let w = g.ui.button_width(b, false);

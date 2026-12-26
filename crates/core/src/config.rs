@@ -125,6 +125,8 @@ pub struct Settings {
     pub discord_app: String,
     /// Show the messages Discord notifies about, also when Windows does not.
     pub discord_notify: bool,
+    /// Fetch the pictures of the people in the voice channel from Discord.
+    pub discord_avatars: bool,
     // Interaction
     pub click: ClickAction,
     pub hover_expand: bool,
@@ -198,6 +200,7 @@ impl Default for Settings {
             visualizer: true,
             discord_app: String::new(),
             discord_notify: true,
+            discord_avatars: true,
             click: ClickAction::Expand,
             hover_expand: false,
             hover_delay: 350,

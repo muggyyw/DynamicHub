@@ -399,6 +399,7 @@ function DiscordOn($app) {
   Quit; $s = Get-Content "$data\settings.json" -Raw | ConvertFrom-Json; $s.discord_app = $app; ($s.widgets | Where-Object { $_.id -eq 'discord' }).enabled = $true
   [IO.File]::WriteAllText("$data\settings.json", ($s | ConvertTo-Json -Depth 8)); Launch @('--test-discord'); Away
 }
+function Configure2($dock) { Quit; $s = Get-Content "$data\settings.json" -Raw | ConvertFrom-Json; $s.dock = $dock; [IO.File]::WriteAllText("$data\settings.json", ($s | ConvertTo-Json -Depth 8)); Launch @('--test-discord'); Away }
 Check 'Discord: setting up is explained' {
   Quit; Launch @('--settings'); Press (SettingsWindow) 'Discord'; Press (SettingsWindow) 'Show Discord in the hub'; Start-Sleep -Milliseconds 500; Shot '90-discord-setup'
   [void](Need (SettingsWindow) '3. Paste the Application ID'); Panel 'Discord'; Shot '90-discord-panel'; [void](Need (Hub) 'Set up'); CloseHub
@@ -406,8 +407,12 @@ Check 'Discord: setting up is explained' {
 }
 $fake = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\discord.ps1`"", '-Log', "`"$rpc`""
 Check 'Discord: permission, then channel and people' {
+  foreach ($i in 1..4) {
+    $g = New-Object System.Drawing.Bitmap 64, 64; $d = [System.Drawing.Graphics]::FromImage($g); $d.Clear([System.Drawing.Color]::FromName(('Crimson', 'SeaGreen', 'DarkOrange', 'RoyalBlue')[$i - 1]))
+    $d.FillEllipse([System.Drawing.Brushes]::White, 20, 14, 24, 24); $d.FillEllipse([System.Drawing.Brushes]::White, 10, 42, 44, 40); $d.Dispose(); $g.Save("$data\test-$i-pic$i.png"); $g.Dispose()
+  }
   Panel 'Discord'; Assert (Until { Find (Hub) 'Connect' } 25000) 'Discord was not found'; Shot '91-discord-permission'; Press (Hub) 'Connect'
-  foreach ($n in 'Lounge', '3 people', 'Ada', 'Mia', 'Me') { [void](Need (Hub) $n) }; Start-Sleep 1; Away; Start-Sleep -Milliseconds 400; Shot '92-discord-channel'
+  foreach ($n in 'Lounge', '9 people', 'Ada', 'Mia', 'Me') { [void](Need (Hub) $n) }; Start-Sleep 1; Away; Start-Sleep -Milliseconds 400; Shot '92-discord-channel'
   $f = [IO.File]::ReadAllText("$data\discord.bin"); Assert ($f -notmatch 'access|123456789012345678') 'permission stored readably'
   Assert ((Asked '*code_challenge*S256*') -eq 1) 'no proof key was sent'; Assert ((Asked '*SPEAKING_START*') -eq 1) 'speaking not followed'
 }
@@ -420,8 +425,8 @@ Check 'Discord: microphone, sound, screen sharing, soundboard' {
 }
 Check 'Discord: a message arrives in the hub' { CloseHub; [void](Need (Hub) '*Are you coming?*' $true); Start-Sleep -Milliseconds 400; Shot '95-discord-message'; Start-Sleep 7 }
 Check 'Discord: the capsule shows the channel' {
-  Away; Start-Sleep 1; Assert ((Asked '*UNSUBSCRIBE*SPEAKING_START*') + (Asked '*SPEAKING_START*UNSUBSCRIBE*') -ge 1) 'still following who speaks'
-  Shot '96-discord-capsule'; [void](Need (Hub) 'Lounge'); $r = Rect (Hub); Click ([int]($r.L + 60)) ([int](($r.T + $r.B) / 2)); Start-Sleep 1; Shot '96-discord-expanded'; Away; Start-Sleep 2
+  Away; Start-Sleep 1; Shot '96-discord-capsule'; [void](Need (Hub) 'Lounge'); [void](Need (Hub) '+*' $true); $r = Rect (Hub); Assert ($r.B - $r.T -ge 70) "no room for people: $($r.B - $r.T)"; Click ([int]($r.L + 60)) ([int]($r.T + 18)); Start-Sleep 1; Shot '96-discord-expanded'; Away; Start-Sleep 2
+  Configure2 'left'; Assert (Until { Find (Hub) '9' } 20000) 'not connected'; Start-Sleep 1; Shot '96-discord-upright'; Configure2 'top'
 }
 Meter 'In a Discord voice channel (10 s)' 10
 Check 'Discord: the permission survives a restart' {

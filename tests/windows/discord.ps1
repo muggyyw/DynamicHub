@@ -2,7 +2,7 @@
   Plays the part of the Discord client for verify.ps1: answers on its local pipe as the
   documentation describes. Writes every request to a file. Needs no account and no network.
 #>
-param([Parameter(Mandatory)][string]$Log, [int]$Seconds = 150)
+param([Parameter(Mandatory)][string]$Log, [int]$Seconds = 240)
 $until = (Get-Date).AddSeconds($Seconds)
 $utf = New-Object System.Text.UTF8Encoding $false
 [IO.File]::WriteAllText($Log, '')
@@ -16,7 +16,12 @@ function Take($n) {
   while ($at -lt $n) { $g = $p.Read($b, $at, $n - $at); if (-not $g) { throw 'closed' }; $at += $g }
   , $b
 }
-function Person($i, $name, $quiet) { "{`"voice_state`":{`"mute`":false,`"deaf`":false,`"self_mute`":$quiet,`"self_deaf`":false,`"suppress`":false},`"user`":{`"id`":`"$i`",`"username`":`"user$i`"},`"nick`":`"$name`",`"volume`":100,`"mute`":false}" }
+function Person($i, $name, $quiet) {
+  $pic = 'null'; if ([int]$i -le 4) { $pic = '"pic' + $i + '"' }
+  "{`"voice_state`":{`"mute`":false,`"deaf`":false,`"self_mute`":$quiet,`"self_deaf`":false,`"suppress`":false},`"user`":{`"id`":`"$i`",`"username`":`"user$i`",`"avatar`":$pic},`"nick`":`"$name`",`"volume`":100,`"mute`":false}"
+}
+$names = 'Me', 'Mia', 'Ada', 'Bora', 'Can', 'Deniz', 'Ece', 'Fuat', 'Zeki'
+$people = (1..9 | ForEach-Object { $quiet = 'false'; if ($_ -eq 3) { $quiet = 'true' }; Person $_ $names[$_ - 1] $quiet }) -join ','
 while ((Get-Date) -lt $until) {
   $p = New-Object System.IO.Pipes.NamedPipeServerStream 'discord-ipc-0', 'InOut', 1, 'Byte', 'None'
   try {
@@ -41,7 +46,7 @@ while ((Get-Date) -lt $until) {
           if ($null -ne $r.args.mute) { $mute = "$($r.args.mute)".ToLower() }; if ($null -ne $r.args.deaf) { $deaf = "$($r.args.deaf)".ToLower() }
           Send "{$head,`"evt`":null,`"data`":{`"mute`":$mute,`"deaf`":$deaf}}"
         }
-        'GET_SELECTED_VOICE_CHANNEL' { Send "{$head,`"evt`":null,`"data`":{`"id`":`"77`",`"name`":`"Lounge`",`"voice_states`":[$(Person 1 'Me' 'false'),$(Person 2 'Mia' 'false'),$(Person 3 'Ada' 'true')]}}" }
+        'GET_SELECTED_VOICE_CHANNEL' { Send "{$head,`"evt`":null,`"data`":{`"id`":`"77`",`"name`":`"Lounge`",`"voice_states`":[$people]}}" }
         'GET_SOUNDBOARD_SOUNDS' { Send "{$head,`"evt`":null,`"data`":[{`"sound_id`":`"1`",`"guild_id`":`"0`",`"name`":`"quack`"},{`"sound_id`":`"2`",`"guild_id`":`"0`",`"name`":`"airhorn`"},{`"sound_id`":`"3`",`"guild_id`":`"5`",`"name`":`"golf clap`"},{`"sound_id`":`"4`",`"guild_id`":`"5`",`"name`":`"cricket`"}]}" }
         'PLAY_SOUNDBOARD_SOUND' {
           Send "{$head,`"evt`":null,`"data`":null}"

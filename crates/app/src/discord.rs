@@ -5,7 +5,7 @@ use crate::{disk, model::{Event, Link}, shell, win::*};
 use hub_core::{discord::{self as rpc, Client, Clip, Message}, store};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{sync::{mpsc::*, Arc}, time::{Duration, Instant}};
+use std::{sync::{mpsc::*, Arc, OnceLock}, time::{Duration, Instant}};
 use windows::{
     core::*,
     Win32::{
@@ -13,6 +13,7 @@ use windows::{
         Networking::WinHttp::*,
         Security::Cryptography::*,
         Storage::FileSystem::*,
+        UI::Shell::SHCreateMemStream,
         System::{Pipes::*, RemoteDesktop::ProcessIdToSessionId, Threading::*, IO::*},
     },
 };
@@ -318,7 +319,7 @@ fn exchange(o: &Options, fields: &[(&str, &str)]) -> std::result::Result<Token, 
     }
     let mut f = vec![("client_id", o.app.as_str())];
     f.extend(fields);
-    let (status, body) = post_form(HOST, INTERNET_DEFAULT_HTTPS_PORT, true, "/api/oauth2/token", &rpc::form(&f)).report("discord", "signing in").ok_or("dc.offline")?;
+    let (status, body) = request(HOST, INTERNET_DEFAULT_HTTPS_PORT, true, "/api/oauth2/token", Some(&rpc::form(&f))).report("discord", "signing in").ok_or("dc.offline")?;
     if status >= 500 || status == 429 {
         return Err("dc.offline");
     }
@@ -330,6 +331,29 @@ fn exchange(o: &Options, fields: &[(&str, &str)]) -> std::result::Result<Token, 
             Err("dc.not_public")
         }
     }
+}
+
+const PICTURES: &str = "cdn.discordapp.com";
+
+/// Fetches pictures one after another; `id` is `Person::avatar`. They are never saved.
+pub fn picture(bus: &Bus, id: &str, test: bool) {
+    static Q: OnceLock<SyncSender<(Bus, String, bool)>> = OnceLock::new();
+    let q = Q.get_or_init(|| {
+        let (tx, rx) = sync_channel::<(Bus, String, bool)>(128);
+        spawn("pictures", move || {
+            for (bus, id, test) in rx {
+                let b = if test {
+                    std::fs::read(file(&format!("test-{}.png", id.replace('/', "-")))).ok()
+                } else {
+                    request(PICTURES, INTERNET_DEFAULT_HTTPS_PORT, true, &format!("/avatars/{id}.png?size=64"), None).report("discord", "loading a picture").filter(|r| r.0 == 200).map(|r| r.1)
+                };
+                let i = b.and_then(|b| unsafe { SHCreateMemStream(Some(&b)) }).and_then(|s| shell::decode_stream(&s, 64).ok());
+                bus.send(Event::Icon(format!("dc:{id}"), i));
+            }
+        });
+        tx
+    });
+    let _ = q.try_send((bus.clone(), id.to_owned(), test));
 }
 
 /// Closes a WinHTTP handle.
@@ -345,22 +369,24 @@ impl Drop for H {
     }
 }
 
-fn post_form(host: &str, port: u16, tls: bool, path: &str, body: &str) -> Result<(u32, Vec<u8>)> {
+/// Sends a form, or asks for a file when there is none.
+fn request(host: &str, port: u16, tls: bool, path: &str, form: Option<&str>) -> Result<(u32, Vec<u8>)> {
     unsafe {
         let s = H::new(WinHttpOpen(&HSTRING::from(hub_core::brand::ID), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, 8000, 8000, 8000, 10_000)?;
         let c = H::new(WinHttpConnect(s.0, &HSTRING::from(host), port, 0))?;
         let flags = if tls { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
-        let q = H::new(WinHttpOpenRequest(c.0, w!("POST"), &HSTRING::from(path), None, None, std::ptr::null(), flags))?;
+        let q = H::new(WinHttpOpenRequest(c.0, if form.is_some() { w!("POST") } else { w!("GET") }, &HSTRING::from(path), None, None, std::ptr::null(), flags))?;
         let head: Vec<u16> = "Content-Type: application/x-www-form-urlencoded".encode_utf16().collect();
+        let body = form.unwrap_or_default();
         let n = body.len() as u32;
-        WinHttpSendRequest(q.0, Some(&head), Some(body.as_ptr().cast()), n, n, 0)?;
+        WinHttpSendRequest(q.0, form.map(|_| &head[..]), (n > 0).then_some(body.as_ptr().cast()), n, n, 0)?;
         WinHttpReceiveResponse(q.0, std::ptr::null_mut())?;
         let (mut status, mut len) = (0u32, 4u32);
         WinHttpQueryHeaders(q.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some((&raw mut status).cast()), &mut len, std::ptr::null_mut())?;
         let mut out = Vec::new();
         let mut b = [0u8; 4096];
-        while out.len() < 64 * 1024 {
+        while out.len() < 512 * 1024 {
             let mut got = 0;
             WinHttpReadData(q.0, b.as_mut_ptr().cast(), b.len() as u32, &mut got)?;
             if got == 0 {
@@ -486,7 +512,7 @@ mod tests {
             s.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello").unwrap();
             String::from_utf8(got).unwrap()
         });
-        let (status, body) = post_form("127.0.0.1", port, false, "/x", "a=1&b=2").unwrap();
+        let (status, body) = request("127.0.0.1", port, false, "/x", Some("a=1&b=2")).unwrap();
         assert_eq!((status, &body[..]), (400, &b"hello"[..]));
         let sent = t.join().unwrap();
         assert!(sent.starts_with("POST /x HTTP/1.1") && sent.contains("application/x-www-form-urlencoded"));
