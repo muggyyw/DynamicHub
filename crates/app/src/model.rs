@@ -2,7 +2,7 @@
 //! ever talk to this through `Event`s, which keeps them independent of each other.
 use crate::gfx::Img;
 use hub_core::{
-    activity::ActivityManager, clipboard::History, config::Settings, datetime::Date, i18n::Lang, machine::HubMachine, position::Dock,
+    activity::ActivityManager, clipboard::History, config::Settings, datetime::Date, discord::{Clip, Voice}, mixer::{self, Owner}, i18n::Lang, machine::HubMachine, position::Dock,
     reminders::Reminders, shelf::Shelf, theme::Theme, timers::Timers,
     transfer::{Collision, Job, Outcome, Plan, Progress, Rate}, widgets::WidgetId,
 };
@@ -57,6 +57,7 @@ pub struct Endpoint {
 pub struct AppVolume {
     pub key: String,
     pub name: String,
+    pub owner: Owner,
     pub volume: f32,
     pub muted: bool,
 }
@@ -116,6 +117,21 @@ pub enum Access {
 pub struct AppEntry {
     pub id: String,
     pub name: String,
+}
+
+/// Where things stand with Discord.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Link {
+    /// Switched off or not set up.
+    #[default]
+    Off,
+    /// Discord is not running.
+    Absent,
+    /// Permission is missing; the key of a text says why, if there is a reason.
+    Ready(&'static str),
+    /// Discord is asking the user.
+    Asking,
+    On(Voice),
 }
 
 /// Something the hub itself announces for a moment.
@@ -210,6 +226,11 @@ pub enum Event {
     TaskEnded(u32, Option<u32>),
     LaunchFailed(String),
     Update(crate::update::Answer),
+    Discord(Link),
+    /// Title and text of a message.
+    DiscordMessage(String, String),
+    /// Discord did not do what a button asked for.
+    DiscordRefused,
     /// What became of the files on the shelf.
     Shelf(Vec<(String, hub_core::shelf::Info)>),
 }
@@ -241,6 +262,15 @@ pub enum AudioCmd {
     AppVolume(String, f32),
     AppMute(String, bool),
 }
+pub enum DiscordCmd {
+    Connect,
+    Forget,
+    Mute(bool),
+    Deafen(bool),
+    Share,
+    Leave,
+    Play(Clip),
+}
 pub enum DlCmd {
     Add(String),
     Pause(String),
@@ -252,6 +282,7 @@ pub enum DlCmd {
 pub enum Cmd {
     Media(MediaCmd),
     Audio(AudioCmd),
+    Discord(DiscordCmd),
     Brightness(u8),
     Scheme(u128),
     Open(WidgetId),
@@ -313,6 +344,9 @@ pub struct Forms {
     pub exclude: String,
     pub link_name: String,
     pub link: String,
+    pub discord: String,
+    /// The panel shows sounds instead of people.
+    pub sounds: bool,
     pub month: i32,
     pub day: Option<Date>,
     /// Hotkey field waiting for a key combination.
@@ -335,6 +369,7 @@ pub struct Model {
     pub media: Media,
     pub peaks: VecDeque<f32>,
     pub audio: Audio,
+    pub discord: Link,
     pub battery: Option<Battery>,
     pub power: Power,
     pub sample: Option<Sample>,
@@ -366,6 +401,33 @@ impl Model {
     }
     pub fn go(&mut self, c: Cmd) {
         self.cmds.push(c);
+    }
+    pub fn voice(&self) -> Option<&Voice> {
+        match &self.discord {
+            Link::On(v) => Some(v),
+            _ => None,
+        }
+    }
+    /// The volume of the program whose media is shown. A program can have several
+    /// controls; they are moved together.
+    pub fn player_volume(&self) -> Option<Endpoint> {
+        let s = self.media.now()?;
+        let mine: Vec<&AppVolume> = self.audio.apps.iter().filter(|a| mixer::belongs(&a.owner, &a.name, &s.id, &s.app)).collect();
+        Some(Endpoint { name: s.app.clone(), volume: mine.iter().map(|a| a.volume).reduce(f32::max)?, muted: mine.iter().all(|a| a.muted) })
+    }
+    /// Sets volume, silence or both for that program.
+    pub fn set_player(&mut self, volume: Option<f32>, muted: Option<bool>) {
+        let Some(s) = self.media.now().cloned() else { return };
+        for a in self.audio.apps.iter_mut().filter(|a| mixer::belongs(&a.owner, &a.name, &s.id, &s.app)) {
+            if let Some(v) = volume {
+                a.volume = v;
+                self.cmds.push(Cmd::Audio(AudioCmd::AppVolume(a.key.clone(), v)));
+            }
+            if let Some(m) = muted.filter(|m| *m != a.muted) {
+                a.muted = m;
+                self.cmds.push(Cmd::Audio(AudioCmd::AppMute(a.key.clone(), m)));
+            }
+        }
     }
     /// Shell icon for a path or application, requested on first use.
     pub fn icon(&mut self, key: &str) -> Option<Img> {

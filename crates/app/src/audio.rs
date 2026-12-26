@@ -3,6 +3,7 @@
 //! the Windows sound page for that instead of relying on undocumented interfaces.
 use crate::model::Event;
 use crate::{model::*, shell, win::*};
+use hub_core::mixer::Owner;
 use std::{sync::mpsc::*, time::Duration};
 use windows::{
     core::*,
@@ -106,6 +107,7 @@ pub fn start(bus: Bus) -> Handle {
 struct App {
     key: String,
     name: String,
+    owner: Owner,
     vol: ISimpleAudioVolume,
     ctl: IAudioSessionControl2,
     ev: IAudioSessionEvents,
@@ -198,20 +200,19 @@ fn sessions(l: &Live, tx: &Tx, old: &mut Vec<App>) {
                 continue;
             }
             let system = ctl.IsSystemSoundsSession() == S_OK;
-            let name = if system {
-                String::new()
-            } else {
-                process_name(ctl.GetProcessId().unwrap_or(0))
-            };
-            found.push(App { key, name, vol, ctl, ev });
+            let (name, owner) = if system { Default::default() } else { process(ctl.GetProcessId().unwrap_or(0)) };
+            found.push(App { key, name, owner, vol, ctl, ev });
         }
     }
     *old = found;
 }
 
-/// Friendly name of a process: its file description, else the file name.
-fn process_name(pid: u32) -> String {
-    shell::process_path(pid).map(|p| shell::describe(&p)).unwrap_or_else(|| format!("#{pid}"))
+/// Friendly name of a process, which is its file description or file name, and what
+/// ties it to the media it plays.
+fn process(pid: u32) -> (String, Owner) {
+    let Some(p) = shell::process_path(pid) else { return (format!("#{pid}"), Owner::default()) };
+    let exe = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    (shell::describe(&p), Owner { exe, id: shell::process_app_id(pid) })
 }
 
 fn snapshot(l: &Live, apps: &[App]) -> Audio {
@@ -232,6 +233,7 @@ fn snapshot(l: &Live, apps: &[App]) -> Audio {
                 Some(AppVolume {
                     key: a.key.clone(),
                     name: a.name.clone(),
+                    owner: a.owner.clone(),
                     volume: a.vol.GetMasterVolume().ok()?,
                     muted: a.vol.GetMute().ok()?.as_bool(),
                 })

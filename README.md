@@ -20,9 +20,11 @@ Screenshots are taken from the program running on Windows.
 
 ## What it does
 
-- **Media**: what is playing, with cover and controls
+- **Media**: what is playing, with cover, controls and the volume of that app
 - **System**: processor, memory, graphics, network and disk, live in the capsule if you like
 - **Notifications**: other apps' notifications in the hub instead of the Windows banners, with soft sounds you can change or turn off
+- **In games**: notifications appear over the game for a moment, then the hub hides again
+- **Discord**: microphone, sound, screen sharing, soundboard and who is in your voice channel, after a [short set-up](docs/DISCORD.md)
 - **Timers, stopwatch, focus sessions, calendar and reminders**
 - **File shelf**: drop files, take them out elsewhere, copy or move them with progress
 - **Clipboard history**: encrypted, off until you turn it on
@@ -35,7 +37,7 @@ It is one native program (Rust and Direct2D), with **no account, no telemetry an
 ## Install
 
 **[Get it from the Microsoft Store](https://apps.microsoft.com/detail/9mvfvfsnpvfw)**: signed by Microsoft, no SmartScreen warning, and it tells you about new versions.
-In this version Windows also keeps showing its own notification banners, unless you turn on *Do not disturb* in Windows.
+In this version Windows also keeps showing its own notification banners, unless you turn on *Do not disturb* in Windows 11, or *Focus assist → Alarms only* in Windows 10.
 
 Or use the installer from GitHub, which can show notifications only in the hub. Install one of the two, not both.
 

@@ -201,6 +201,17 @@ pub fn process_path(pid: u32) -> Option<PathBuf> {
     }
 }
 
+/// Application id of a process that came as a package.
+pub fn process_app_id(pid: u32) -> String {
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+        let (mut b, mut n) = ([0u16; 256], 256);
+        let r = windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId(h, &mut n, Some(PWSTR(b.as_mut_ptr())));
+        let _ = CloseHandle(h);
+        if r.is_ok() { from_wide(&b) } else { String::new() }
+    }
+}
+
 /// File description from the version resource, else the file name.
 pub fn describe(p: &Path) -> String {
     let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();

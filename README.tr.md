@@ -20,9 +20,11 @@ Görüntüler Windows'ta çalışan uygulamadan alındı.
 
 ## Neler yapıyor?
 
-- **Medya**: çalan parça, kapağı ve denetimleri
+- **Medya**: çalan parça, kapağı, denetimleri ve o uygulamanın sesi
 - **Sistem**: işlemci, bellek, ekran kartı, ağ ve disk; istersen kapsülde canlı
 - **Bildirimler**: diğer uygulamaların bildirimleri Windows pencereleri yerine hub'da, değiştirilebilen veya kapatılabilen yumuşak seslerle
+- **Oyunda**: bildirimler oyunun üstünde kısa süre görünür, sonra hub yeniden gizlenir
+- **Discord**: mikrofon, ses, ekran paylaşma, ses paneli ve ses kanalındakiler; [kısa bir kurulumdan](docs/DISCORD.md#discord-kurulumu) sonra
 - **Zamanlayıcı, kronometre, odak süresi, takvim ve hatırlatıcılar**
 - **Dosya rafı**: dosyaları bırak, başka yere sürükle, ilerlemesini görerek kopyala veya taşı
 - **Pano geçmişi**: şifreli, sen açana kadar kapalı
@@ -35,7 +37,7 @@ Tek bir yerel program (Rust ve Direct2D). **Hesap, telemetri ve reklam yok.**
 ## Kurulum
 
 **[Microsoft Store'dan indir](https://apps.microsoft.com/detail/9mvfvfsnpvfw)**: Microsoft imzalar, SmartScreen uyarısı çıkmaz, yeni sürümü kendisi haber verir.
-Bu sürümde Windows'ta *Rahatsız etmeyin*'i açmadıkça Windows kendi bildirimlerini de gösterir.
+Bu sürümde Windows 11'de *Rahatsız etmeyin*'i, Windows 10'da *Odaklanma yardımı → Yalnızca alarmlar*'ı açmadıkça Windows kendi bildirimlerini de gösterir.
 
 Ya da GitHub'daki kurulum dosyasını kullan; o sürüm bildirimleri yalnızca hub'da gösterebilir. İkisini birden kurma.
 

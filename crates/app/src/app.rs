@@ -1,9 +1,9 @@
 //! The application: windows, message loop, and the wiring between integrations,
 //! state machine and interface.
 use crate::model::Event;
-use crate::{audio, clip, disk, drop::{self, DropEvent}, gfx::*, jobs, media, model::*, notif, panels, quiet, settings, shell::{self, Pick}, sound, system, uia, ui::*, update, win::{self, *}};
+use crate::{audio, clip, discord, disk, drop::{self, DropEvent}, gfx::*, jobs, media, model::*, notif, panels, quiet, settings, shell::{self, Pick}, sound, system, uia, ui::*, update, win::{self, *}};
 use hub_core::{
-    activity::Activity, anim::{Motion, Spring}, brand, clipboard::{Added, Content, Limits}, config::*, format as f, hotkey::Hotkey,
+    activity::Activity, anim::{Motion, Spring}, brand, clipboard::{Added, Content, Limits}, config::*, discord::Twins, format as f, hotkey::Hotkey,
     i18n::Lang, machine::{HubState, Input}, position::{self, Dock, MonitorChoice}, store, theme::{Color, Theme}, timers::{Kind, Timers},
     transfer::{Collision, Job, Op, Rate}, widgets::WidgetId,
 };
@@ -112,6 +112,14 @@ struct App {
     media: Option<SyncSender<MediaCmd>>,
     audio: Option<audio::Handle>,
     notif: Option<SyncSender<notif::Msg>>,
+    /// The connection to Discord and the application it was opened for.
+    discord: Option<(SyncSender<discord::Msg>, String)>,
+    test_discord: bool,
+    /// Build machines have no sound device: the volume of one program is made up.
+    test_volume: bool,
+    /// Whether the people in the voice channel are on screen.
+    watching: bool,
+    twins: Twins,
     /// Permission was asked for, or its absence mentioned, since the program started.
     notif_asked: bool,
     /// The user just asked for notifications and has not seen an outcome yet.
@@ -357,7 +365,8 @@ impl App {
                 update: if update::from_store() || args.iter().any(|a| a == "--test-update") { update::State::Unknown } else { Default::default() },
                 media: Default::default(),
                 peaks: Default::default(),
-                audio: Default::default(),
+                audio: Audio { apps: if args.iter().any(|a| a == "--test-volume") { vec![AppVolume { key: "test".into(), owner: hub_core::mixer::Owner { exe: "media_session.exe".into(), id: String::new() }, volume: 0.6, ..Default::default() }] } else { vec![] }, ..Default::default() },
+                discord: Default::default(),
                 battery: system::battery(),
                 power: Default::default(),
                 sample: None,
@@ -419,6 +428,11 @@ impl App {
                 media: None,
                 audio: None,
                 notif: None,
+                discord: None,
+                test_volume: args.iter().any(|a| a == "--test-volume"),
+                test_discord: args.iter().any(|a| a == "--test-discord"),
+                watching: false,
+                twins: Default::default(),
                 dl: None,
                 sampling: None,
                 quiet: None,
@@ -532,7 +546,7 @@ impl App {
         self.m.hub.dnd = self.m.s.dnd;
         self.m.hub.hidden = !self.m.s.enabled || self.hidden;
         let on = |w| self.m.s.on(w);
-        let (media_on, audio_on, notif_on, clip_on) = (on(WidgetId::Media), on(WidgetId::Audio) || on(WidgetId::Quick), on(WidgetId::Notifications), on(WidgetId::Clipboard));
+        let (media_on, audio_on, notif_on, clip_on) = (on(WidgetId::Media), on(WidgetId::Audio) || on(WidgetId::Quick) || on(WidgetId::Media), on(WidgetId::Notifications), on(WidgetId::Clipboard));
         match (&self.media, media_on) {
             (None, true) => self.media = Some(media::start(self.bus.clone())),
             (Some(t), false) => {
@@ -551,6 +565,21 @@ impl App {
                 self.m.audio = Default::default();
             }
             _ => {}
+        }
+        let app = Some(&self.m.s.discord_app).filter(|a| on(WidgetId::Discord) && !a.is_empty()).cloned();
+        if self.discord.as_ref().is_some_and(|d| Some(&d.1) != app.as_ref()) {
+            self.tell_discord(discord::Msg::Stop);
+            self.discord = None;
+            self.m.discord = Link::Off;
+            self.watching = false;
+        }
+        match app {
+            Some(app) if self.discord.is_none() => {
+                let o = discord::Options { app: app.clone(), messages: self.m.s.discord_notify, test: self.test_discord };
+                self.discord = Some((discord::start(self.bus.clone(), o), app));
+            }
+            Some(_) => self.tell_discord(discord::Msg::Messages(self.m.s.discord_notify)),
+            None => {}
         }
         match (&self.notif, notif_on) {
             (None, true) => self.notif = Some(notif::start(self.bus.clone())),
@@ -771,6 +800,7 @@ impl App {
             || self.m.downloads.iter().any(|d| matches!(d.state, DlState::Active | DlState::Waiting))
             || !self.m.tasks.is_empty();
         self.keep("transfers", WidgetId::Transfers, on(self, WidgetId::Transfers) && busy);
+        self.keep("discord", WidgetId::Discord, self.m.voice().is_some_and(|v| v.channel.is_some()));
         for w in [WidgetId::Audio, WidgetId::Battery] {
             if !on(self, w) {
                 self.m.acts.remove_widget(w, t);
@@ -796,7 +826,9 @@ impl App {
         if self.m.s.dnd && !n.important {
             return;
         }
-        if n.important && !self.hub.state.visible() {
+        // Over a game the hub shows itself for this.
+        let over = self.m.hub.over && self.hub.state == HubState::Suppressed;
+        if n.important && !self.hub.state.visible() && !over {
             self.balloon(&n.title, &n.body);
         }
         if self.m.notices.len() >= 20 {
@@ -1021,12 +1053,20 @@ impl App {
                 let held = self.hub.ui.pressed.is_some();
                 let first = self.m.audio == Audio::default();
                 let old = std::mem::replace(&mut self.m.audio, a);
+                if self.test_volume {
+                    self.m.audio.apps = old.apps.clone();
+                }
                 if held {
                     if let (Some(n), Some(o)) = (&mut self.m.audio.output, old.output) {
                         n.volume = o.volume;
                     }
                     if let (Some(n), Some(o)) = (&mut self.m.audio.input, old.input) {
                         n.volume = o.volume;
+                    }
+                    for n in &mut self.m.audio.apps {
+                        if let Some(o) = old.apps.iter().find(|o| o.key == n.key) {
+                            n.volume = o.volume;
+                        }
                     }
                 }
                 match c {
@@ -1119,11 +1159,52 @@ impl App {
             }
             Event::Shelf(v) => v.into_iter().for_each(|(p, i)| self.m.shelf.learn(&p, i)),
             Event::Update(a) => self.updated(a),
+            Event::Discord(l) => {
+                // Nothing may arrive late from a connection that was switched off.
+                if self.discord.is_some() {
+                    self.m.discord = l;
+                }
+            }
+            Event::DiscordMessage(title, body) => self.discord_message(title, body),
+            Event::DiscordRefused => {
+                let (t, d) = (self.m.t("dc.no").into(), self.m.t("dc.no.d").into());
+                self.own("messages-square", t, d, None, false);
+            }
             Event::LaunchFailed(n) => {
                 let s = self.m.t("launch.failed").replace("{}", &n);
                 self.own("triangle-alert", s, String::new(), None, true);
             }
         }
+    }
+
+    fn tell_discord(&self, m: discord::Msg) {
+        if let Some((d, _)) = &self.discord {
+            let _ = d.try_send(m);
+        }
+    }
+
+    /// Discord tells about messages itself, also when it sends Windows none.
+    fn discord_message(&mut self, title: String, body: String) {
+        const NAME: &str = "Discord";
+        if self.discord.is_none() || !self.m.s.discord_notify || self.m.s.notify_blocked.iter().any(|a| a == NAME) || self.twins.seen(true, &body, now()) {
+            return;
+        }
+        let important = self.m.s.notify_priority.iter().any(|a| a == NAME);
+        if !self.m.s.dnd || important {
+            sound::play(self.m.s.sound, self.m.s.sound_volume);
+        }
+        let hide = self.m.s.hide_sensitive;
+        self.notify(Notice {
+            icon: "messages-square",
+            image: None,
+            source: NAME.into(),
+            title: if hide { self.m.t("nt.new").into() } else { title },
+            body: if hide { String::new() } else { body },
+            open: Some(WidgetId::Discord),
+            important,
+            toast: None,
+            update: false,
+        });
     }
 
     fn toasts(&mut self, a: Access, list: Vec<Toast>) {
@@ -1141,7 +1222,10 @@ impl App {
         if a == Access::Allowed {
             self.notif_wanted = false;
             if let Some(seen) = &self.seen_toasts {
-                let new: Vec<Toast> = list.iter().filter(|t| !seen.contains(&t.id) && !self.m.s.notify_blocked.contains(&t.app)).take(5).cloned().collect();
+                let mut new: Vec<Toast> = list.iter().filter(|t| !seen.contains(&t.id) && !self.m.s.notify_blocked.contains(&t.app)).take(5).cloned().collect();
+                if self.m.voice().is_some() && self.m.s.discord_notify {
+                    new.retain(|t| !t.app.to_lowercase().contains("discord") || !self.twins.seen(false, &t.body, now()));
+                }
                 // Where the hub could hold Windows back but did not, Windows already plays a sound.
                 // The packaged version never can, so there the choice of sound decides.
                 let heard = (win::packaged() || quiet::state() == quiet::State::Held) && new.iter().any(|t| !self.m.s.dnd || self.m.s.notify_priority.contains(&t.app));
@@ -1449,6 +1533,18 @@ impl App {
                     a.send(c);
                 }
             }
+            Cmd::Discord(c) => {
+                use discord::Msg as D;
+                self.tell_discord(match c {
+                    DiscordCmd::Connect => D::Connect,
+                    DiscordCmd::Mute(v) => D::Mute(v),
+                    DiscordCmd::Deafen(v) => D::Deafen(v),
+                    DiscordCmd::Share => D::Share,
+                    DiscordCmd::Leave => D::Leave,
+                    DiscordCmd::Play(s) => D::Play(s),
+                    DiscordCmd::Forget => return self.forget_discord(),
+                });
+            }
             Cmd::Brightness(v) => drop_send(&self.sys, system::Msg::Brightness(v)),
             Cmd::Scheme(g) => drop_send(&self.sys, system::Msg::Scheme(g)),
             Cmd::Open(w) => self.open(w),
@@ -1675,6 +1771,7 @@ impl App {
                 self.m.timers = Default::default();
                 self.m.reminders = Default::default();
                 self.m.shelf.clear();
+                self.forget_discord();
                 self.m.transfers.retain(|t| matches!(t.state, JobState::Running(..)));
                 for n in ["timers.json", "reminders.json", "shelf.json", "transfers.json", "diagnostics.log", "diagnostics.old.log"] {
                     disk::later(move || store::remove(&file(n)));
@@ -1691,6 +1788,17 @@ impl App {
             }
         }
         self.redraw();
+    }
+
+    /// Takes the permission back on this computer and starts over.
+    fn forget_discord(&mut self) {
+        self.tell_discord(discord::Msg::Stop);
+        self.discord = None;
+        self.m.discord = Link::Off;
+        self.watching = false;
+        discord::forget();
+        disk::flush();
+        self.apply(false);
     }
 
     fn tell(&self, m: notif::Msg) {
@@ -2113,9 +2221,12 @@ impl App {
     }
 
     fn fullscreen(&mut self) {
-        let old = self.m.hub.fullscreen;
-        self.m.hub.fullscreen = self.m.s.fullscreen == Fullscreen::Hide && self.is_fullscreen();
-        if old != self.m.hub.fullscreen || self.m.s.monitor == MonitorChoice::Active {
+        let old = (self.m.hub.fullscreen, self.m.hub.over);
+        let presenting = unsafe { SHQueryUserNotificationState() }.is_ok_and(|q| q == QUNS_PRESENTATION_MODE);
+        self.m.hub.fullscreen = self.m.s.fullscreen != Fullscreen::Show && self.is_fullscreen();
+        // Never in front of an audience.
+        self.m.hub.over = self.m.s.fullscreen == Fullscreen::Notify && !presenting;
+        if old != (self.m.hub.fullscreen, self.m.hub.over) || self.m.s.monitor == MonitorChoice::Active {
             self.hub.dirty = true;
         }
     }
@@ -2311,12 +2422,18 @@ impl App {
             drop_send(&self.sys, system::Msg::Sample(sample));
         }
         // Hidden or behind a fullscreen app nobody would see them here.
-        let quiet = self.m.s.only_hub && self.m.s.on(WidgetId::Notifications) && self.m.access == Access::Allowed && state.visible();
+        let shows = state.visible() || state == HubState::Suppressed && self.m.hub.over;
+        let quiet = self.m.s.only_hub && self.m.s.on(WidgetId::Notifications) && self.m.access == Access::Allowed && shows;
         if self.quiet != Some(quiet) {
             self.quiet = Some(quiet);
             let bus = self.bus.clone();
             let apps = self.m.toasts.iter().map(|t| t.app_id.clone()).collect();
             quiet::want(quiet, apps, move || bus.send(Event::Quiet));
+        }
+        let watching = state == HubState::Panel(WidgetId::Discord);
+        if watching != self.watching && self.discord.is_some() {
+            self.watching = watching;
+            self.tell_discord(discord::Msg::Watch(watching));
         }
         let visual = panels::wave_visible(&self.m, state);
         if visual != self.visual {

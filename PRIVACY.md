@@ -1,6 +1,6 @@
 # Privacy policy: Dynamic Hub
 
-*Applies to Dynamic Hub and to "Dynamic Hub HubIsle" in the Microsoft Store. Last changed: 25 December 2026.*
+*Applies to Dynamic Hub and to "Dynamic Hub HubIsle" in the Microsoft Store. Last changed: 26 December 2026.*
 
 [Türkçe](#gizlilik-politikası)
 
@@ -16,11 +16,14 @@ What the program uses, only on your computer:
 | Clipboard history (off until you turn it on) | To let you paste earlier items | Encrypted for your Windows account, for as long and as many as you choose |
 | Files you drop on the shelf | To keep them at hand | Only their locations; the files stay where they are |
 | Title, artist and cover of what is playing; output sound level | To show and control media | In memory only. Sound is never recorded |
+| Discord (off until you set it up): your voice channel, who is in it, your microphone state, sound names and message notifications | To show and control them | In memory only. The permission Discord gives you is encrypted for your Windows account |
 | Processor, memory, graphics, network and disk use, battery | To show them | In memory only |
 | Technical log with error codes | To find faults | On your computer. It never contains notifications, clipboard content or file names |
 
 **Internet.** The program connects when you start a download in it; Windows then fetches the
-address you entered. The copy from the Microsoft Store also asks the Store about once a day, through
+address you entered. If you set up Discord, it talks to the Discord program on your computer, and
+connects to discord.com only to sign in to the application you created there and to renew that
+permission about once a week. The copy from the Microsoft Store also asks the Store about once a day, through
 Windows, whether there is a new version; you can switch this off under *Settings → About*. Nothing
 is sent to us, and nothing is installed without your consent. Links you click open in your browser. The Microsoft Store and GitHub have
 their own privacy policies for downloading the program.
@@ -39,7 +42,7 @@ post private information there.
 
 # Gizlilik politikası
 
-*Dynamic Hub ve Microsoft Store'daki "Dynamic Hub HubIsle" için geçerlidir. Son değişiklik: 25 Aralık 2026.*
+*Dynamic Hub ve Microsoft Store'daki "Dynamic Hub HubIsle" için geçerlidir. Son değişiklik: 26 Aralık 2026.*
 
 **Dynamic Hub verilerini geliştiricisine veya başka birine göndermez.** Hesap, reklam, telemetri
 ve bize ait bir sunucu yoktur.
@@ -53,10 +56,13 @@ Programın yalnızca senin bilgisayarında kullandıkları:
 | Pano geçmişi (sen açana kadar kapalı) | Önceki öğeleri yapıştırabilmen için | Windows hesabına özel şifrelenir; süreyi ve sayıyı sen seçersin |
 | Rafa bıraktığın dosyalar | Elinin altında olsunlar diye | Yalnızca konumları; dosyalar yerinde kalır |
 | Çalan içeriğin adı, sanatçısı, kapağı; ses çıkış düzeyi | Medyayı göstermek ve yönetmek için | Yalnızca bellekte. Ses asla kaydedilmez |
+| Discord (sen kurana kadar kapalı): ses kanalın, içindeki kişiler, mikrofon durumun, ses adları ve mesaj bildirimleri | Göstermek ve yönetmek için | Yalnızca bellekte. Discord'un verdiği izin, Windows hesabına özel şifrelenir |
 | İşlemci, bellek, ekran kartı, ağ, disk kullanımı, pil | Göstermek için | Yalnızca bellekte |
 | Hata kodları içeren teknik günlük | Sorunları bulmak için | Bilgisayarında. Bildirim, pano içeriği veya dosya adı içermez |
 
 **İnternet.** Program, içinden bir indirme başlattığında bağlanır; yazdığın adresi Windows indirir.
+Discord'u kurarsan bilgisayarındaki Discord programıyla konuşur; discord.com'a yalnızca orada
+oluşturduğun uygulamayla oturum açmak ve bu izni haftada bir kadar yenilemek için bağlanır.
 Microsoft Store'dan kurulan sürüm ayrıca yaklaşık günde bir kez, Windows üzerinden Store'a yeni sürüm olup
 olmadığını sorar; bunu *Ayarlar → Hakkında* bölümünden kapatabilirsin. Bize hiçbir şey gönderilmez
 ve onayın olmadan hiçbir şey kurulmaz. Tıkladığın bağlantılar tarayıcında açılır. Programı indirirken Microsoft Store ve

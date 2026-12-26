@@ -16,6 +16,7 @@ pub enum WidgetId {
     System,
     Calendar,
     Launcher,
+    Discord,
 }
 
 /// How a widget obtains its data.
@@ -58,7 +59,7 @@ const fn d(
     Descriptor { id, key, icon, priority, update, requires, has_panel, default_on }
 }
 
-pub static WIDGETS: [Descriptor; 12] = [
+pub static WIDGETS: [Descriptor; 13] = [
     d(WidgetId::Quick, "quick", "sliders-horizontal", 0, Update::Event, Requires::Nothing, true, true),
     d(WidgetId::Media, "media", "music", 50, Update::Event, Requires::Nothing, true, true),
     d(WidgetId::Audio, "audio", "volume-2", 85, Update::Event, Requires::Nothing, true, true),
@@ -69,9 +70,10 @@ pub static WIDGETS: [Descriptor; 12] = [
     d(WidgetId::Launcher, "launcher", "layout-grid", 0, Update::Event, Requires::Nothing, true, true),
     d(WidgetId::System, "system", "activity", 0, Update::WhileVisible, Requires::Nothing, true, true),
     d(WidgetId::Battery, "battery", "battery-medium", 80, Update::Event, Requires::Battery, false, true),
-    // Both read private content, so both start switched off.
+    // These read private content, so they start switched off.
     d(WidgetId::Clipboard, "clipboard", "clipboard-list", 0, Update::Event, Requires::Nothing, true, false),
     d(WidgetId::Notifications, "notifications", "bell", 0, Update::Event, Requires::NotificationConsent, true, false),
+    d(WidgetId::Discord, "discord", "messages-square", 45, Update::Event, Requires::Nothing, true, false),
 ];
 
 impl WidgetId {
@@ -122,7 +124,7 @@ mod tests {
     fn registry_is_complete_and_private_widgets_are_opt_in() {
         for p in default_prefs() {
             assert_eq!(p.id.descriptor().id, p.id);
-            if matches!(p.id, WidgetId::Clipboard | WidgetId::Notifications) {
+            if matches!(p.id, WidgetId::Clipboard | WidgetId::Notifications | WidgetId::Discord) {
                 assert!(!p.enabled);
             }
         }

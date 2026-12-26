@@ -191,6 +191,15 @@ Check 'Media controls follow a real session' {
     Panel 'Media'; Shot '23-media-panel'; Press (Hub) 'Pause'; Assert (Until { Find (Hub) 'Play' } 4000) 'did not pause'
   } finally { Stop-Process $ps -Force -ErrorAction SilentlyContinue; CloseHub }
 }
+Check 'The volume of the program that plays can be set' {
+  $ps = Start-Process $MediaHelper -PassThru -WindowStyle Hidden
+  try {
+    Quit; Launch @('--test-volume'); Away; [void](Until { Find (Hub) '*Verification tone*' $true } 12000)
+    $r = Rect (Hub); Click ($r.L + 60) (($r.T + $r.B) / 2); Start-Sleep 1; Shot '23-volume-expanded'; [void](Need (Hub) 'Volume of *' $true)
+    Panel 'Media'; $e = Need (Hub) 'Volume of *' $true; Shot '23-volume-panel'; $q = $e.Current.BoundingRectangle; Click ([int]($q.X + $q.Width * 0.25)) ([int]($q.Y + $q.Height / 2)); Start-Sleep 1
+    $v = (Need (Hub) 'Volume of *' $true).GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).Current.Value; Assert ($v -gt 0.15 -and $v -lt 0.35) "is $v"; $n = (Need (Hub) 'Mute media*' $true).Current.Name; Press (Hub) $n; [void](Need (Hub) ($n -replace '^Mute', 'Unmute')); Shot '23-volume-muted'; "0.6 -> $v"
+  } finally { Stop-Process $ps -Force -ErrorAction SilentlyContinue; CloseHub; Quit; Launch; Away }
+}
 
 # ---------------------------------------------------------------- timers, activities
 Check 'Timer: start, compact and expanded capsule' {
@@ -323,7 +332,7 @@ Check 'Sound settings' {
 }
 Check 'Every settings page opens' {
   if ((SettingsWindow) -eq [IntPtr]::Zero) { Start-Process $exe '--settings'; Start-Sleep 1 }
-  $k = 40; foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Interaction', 'Privacy', 'Advanced', 'About') { Press (SettingsWindow) $p; Start-Sleep -Milliseconds 300; Shot "$k-settings-$($p.ToLower())"; $k++ }
+  $k = 40; foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Discord', 'Interaction', 'Privacy', 'Advanced', 'About') { Press (SettingsWindow) $p; Start-Sleep -Milliseconds 300; Shot "$k-settings-$($p.ToLower())"; $k++ }
 }
 Check 'Start with Windows can be switched on and off' {
   Press (SettingsWindow) 'General'; Press (SettingsWindow) 'Start with Windows'; $v = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').DynamicHub
@@ -338,7 +347,7 @@ Check 'The mouse wheel scrolls every settings page' {
   $w = SettingsWindow; [void][Wh]::SetWindowPos($w, 0, 40, 60, 760, 420, 4); Start-Sleep -Milliseconds 400; $b = Rect $w; $said = @()
   # Every page was open before, so each still remembers an area under the pointer.
   function Places { $A::FromHandle($w).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::TabItem } | ForEach-Object { $q = $_.Current.BoundingRectangle; [pscustomobject]@{ Out = $q.IsEmpty -or $q.Height -lt 1; Key = "$($_.Current.Name) $($q.Y)" } } }
-  foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Interaction', 'Privacy', 'Advanced', 'About') { foreach ($side in 'page', 'tabs') {
+  foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Discord', 'Interaction', 'Privacy', 'Advanced', 'About') { foreach ($side in 'page', 'tabs') {
     Press $w $p; Start-Sleep -Milliseconds 350; $x = if ($side -eq 'page') { $b.R - 60 } else { $b.L + 60 }
     [void][N]::SetCursorPos($x, [int](($b.T + $b.B) / 2)); foreach ($i in 1..12) { [N]::mouse_event(0x800, 0, 0, 120, 0) }; Start-Sleep -Milliseconds 500
     $one = @(Places); foreach ($i in 1..3) { [N]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep -Milliseconds 40 }; Start-Sleep -Milliseconds 500; $two = @(Places)
@@ -361,12 +370,72 @@ Check 'High contrast' {
 }
 
 # ---------------------------------------------------------------- robustness
-Check 'Hides for a fullscreen window and returns' {
-  $code = "Add-Type -AssemblyName System.Windows.Forms;`$f=New-Object Windows.Forms.Form -Property @{Text='fullscreen test';FormBorderStyle='None';WindowState='Maximized';TopMost=`$false;BackColor='DarkGreen'};`$t=New-Object Windows.Forms.Timer -Property @{Interval=6000};`$t.Add_Tick({`$f.Close()});`$t.Start();`$f.Add_Shown({`$f.Activate()});[Windows.Forms.Application]::Run(`$f)"
-  $ps = Start-Process powershell -PassThru -ArgumentList '-Sta', '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $code
+function Fullscreen($ms) {
+  $code = "Add-Type -AssemblyName System.Windows.Forms;`$f=New-Object Windows.Forms.Form -Property @{Text='fullscreen test';FormBorderStyle='None';WindowState='Maximized';TopMost=`$false;BackColor='DarkGreen'};`$t=New-Object Windows.Forms.Timer -Property @{Interval=$ms};`$t.Add_Tick({`$f.Close()});`$t.Start();`$f.Add_Shown({`$f.Activate()});[Windows.Forms.Application]::Run(`$f)"
+  Start-Process powershell -ArgumentList '-Sta', '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $code
   $w = Until { [N]::FindWindow([NullString]::Value, 'fullscreen test') -ne [IntPtr]::Zero } 10000; Assert $w 'no test window'
+}
+Check 'Hides for a fullscreen window and returns' {
+  Fullscreen 6000
   $hid = Until { -not [N]::IsWindowVisible((Hub)) } 4000; Shot '55-fullscreen'; Assert $hid 'stayed visible'
   Assert (Until { [N]::IsWindowVisible((Hub)) } 12000) 'did not come back'
+}
+Check 'A notification appears over a fullscreen window for a moment' {
+  Fullscreen 22000; $f = [N]::FindWindow([NullString]::Value, 'fullscreen test'); Assert (Until { -not [N]::IsWindowVisible((Hub)) } 4000) 'stayed visible'
+  Start-Sleep 1; $front = [N]::GetForegroundWindow(); Toast 'During the game'
+  Assert (Until { [N]::IsWindowVisible((Hub)) -and (Find (Hub) '*During the game*' $true) } 6000) 'not shown'; Start-Sleep -Milliseconds 500; Shot '85-over-fullscreen'
+  Assert ([N]::GetForegroundWindow() -eq $front) 'took the focus from the game'; $r = Rect (Hub); $q = New-Object N+POINT; $q.X = [int](($r.L + $r.R) / 2); $q.Y = $r.T + 12
+  Assert ([N]::WindowFromPoint($q) -eq (Hub)) 'covered by the game'; Assert (Until { -not [N]::IsWindowVisible((Hub)) } 12000) 'did not hide again'
+  Assert ([N]::IsWindowVisible($f)) 'the test window closed too early'; Assert (Until { [N]::IsWindowVisible((Hub)) } 25000) 'did not come back'
+  Configure @{ fullscreen = 'hide' }; Fullscreen 11000; Assert (Until { -not [N]::IsWindowVisible((Hub)) } 4000) 'stayed visible'; Toast 'Not now'
+  $seen = Until { [N]::IsWindowVisible((Hub)) -and [N]::FindWindow([NullString]::Value, 'fullscreen test') -ne [IntPtr]::Zero } 6000; Assert (-not $seen) 'shown although switched off'
+  Start-Sleep 6; Configure @{ fullscreen = 'notify' }; 'shown, no focus taken, hidden again; not shown when switched off'
+}
+
+# ---------------------------------------------------------------- Discord, played by discord.ps1
+$rpc = "$Out\discord-requests.txt"
+function Asked($like) { @(Get-Content $rpc -ErrorAction SilentlyContinue | Where-Object { $_ -like $like }).Count }
+function DiscordOn($app) {
+  Quit; $s = Get-Content "$data\settings.json" -Raw | ConvertFrom-Json; $s.discord_app = $app; ($s.widgets | Where-Object { $_.id -eq 'discord' }).enabled = $true
+  [IO.File]::WriteAllText("$data\settings.json", ($s | ConvertTo-Json -Depth 8)); Launch @('--test-discord'); Away
+}
+Check 'Discord: setting up is explained' {
+  Quit; Launch @('--settings'); Press (SettingsWindow) 'Discord'; Press (SettingsWindow) 'Show Discord in the hub'; Start-Sleep -Milliseconds 500; Shot '90-discord-setup'
+  [void](Need (SettingsWindow) '3. Paste the Application ID'); Panel 'Discord'; Shot '90-discord-panel'; [void](Need (Hub) 'Set up'); CloseHub
+  DiscordOn '123456789012345678'; Panel 'Discord'; [void](Need (Hub) 'Discord is not running'); CloseHub
+}
+$fake = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\discord.ps1`"", '-Log', "`"$rpc`""
+Check 'Discord: permission, then channel and people' {
+  Panel 'Discord'; Assert (Until { Find (Hub) 'Connect' } 25000) 'Discord was not found'; Shot '91-discord-permission'; Press (Hub) 'Connect'
+  foreach ($n in 'Lounge', '3 people', 'Ada', 'Mia', 'Me') { [void](Need (Hub) $n) }; Start-Sleep 1; Away; Start-Sleep -Milliseconds 400; Shot '92-discord-channel'
+  $f = [IO.File]::ReadAllText("$data\discord.bin"); Assert ($f -notmatch 'access|123456789012345678') 'permission stored readably'
+  Assert ((Asked '*code_challenge*S256*') -eq 1) 'no proof key was sent'; Assert ((Asked '*SPEAKING_START*') -eq 1) 'speaking not followed'
+}
+Check 'Discord: microphone, sound, screen sharing, soundboard' {
+  Press (Hub) 'Mute microphone in Discord'; [void](Need (Hub) 'Unmute microphone in Discord'); Assert ((Asked '*"mute":true*') -eq 1) 'mute not sent'
+  Press (Hub) 'Unmute microphone in Discord'; Press (Hub) 'Deafen in Discord'; [void](Need (Hub) 'Undeafen in Discord'); Assert ((Asked '*"deaf":true*') -eq 1) 'deafen not sent'
+  Press (Hub) 'Share your screen'; [void](Need (Hub) 'Stop sharing'); Start-Sleep -Milliseconds 400; Shot '93-discord-deafened'
+  Press (Hub) 'Undeafen in Discord'; Press (Hub) 'Soundboard'; Start-Sleep -Milliseconds 500; Shot '94-discord-sounds'; Press (Hub) 'golf clap'
+  Assert (Until { (Asked '*PLAY_SOUNDBOARD_SOUND*') -eq 1 }) 'sound not sent'; Assert ((Asked '*"guild_id":"5"*') -eq 1) 'server of the sound missing'
+}
+Check 'Discord: a message arrives in the hub' { CloseHub; [void](Need (Hub) '*Are you coming?*' $true); Start-Sleep -Milliseconds 400; Shot '95-discord-message'; Start-Sleep 7 }
+Check 'Discord: the capsule shows the channel' {
+  Away; Start-Sleep 1; Assert ((Asked '*UNSUBSCRIBE*SPEAKING_START*') + (Asked '*SPEAKING_START*UNSUBSCRIBE*') -ge 1) 'still following who speaks'
+  Shot '96-discord-capsule'; [void](Need (Hub) 'Lounge'); $r = Rect (Hub); Click ([int]($r.L + 60)) ([int](($r.T + $r.B) / 2)); Start-Sleep 1; Shot '96-discord-expanded'; Away; Start-Sleep 2
+}
+Meter 'In a Discord voice channel (10 s)' 10
+Check 'Discord: the permission survives a restart' {
+  Quit; Launch @('--test-discord'); Away; Panel 'Discord'; Assert (Until { Find (Hub) 'Lounge' } 20000) 'not connected by itself'; Assert ((Asked '*"AUTHORIZE"*') -eq 1) 'asked again'
+}
+Check 'Discord: leaving the channel' { Press (Hub) 'Leave the voice channel'; [void](Need (Hub) 'Not in a voice channel'); Shot '97-discord-left'; CloseHub }
+Check 'Discord: works when screen sharing is refused' {
+  DiscordOn '123456789012345679'; Panel 'Discord'; Assert (Until { Find (Hub) 'Connect' } 20000) 'the permission of another application was used'; Press (Hub) 'Connect'
+  [void](Need (Hub) 'Lounge'); Assert (-not (Find (Hub) 'Share your screen')) 'offers sharing'; Shot '98-discord-no-sharing'
+}
+Check 'Discord: closing it is noticed' { Stop-Process $fake -Force; [void](Need (Hub) 'Discord is not running'); CloseHub; $l = Get-Content "$data\diagnostics.log" -Raw; Assert ($l -notmatch 'Lounge|Mia|coming') 'private text in the log' }
+Check 'Discord: switching it off forgets the permission' {
+  Start-Process $exe '--settings'; Start-Sleep 1; Press (SettingsWindow) 'Discord'; Start-Sleep -Milliseconds 400; Shot '99-discord-page'; Press (SettingsWindow) 'Remove'; Start-Sleep 1
+  Assert (-not (Test-Path "$data\discord.bin")) 'file left'; Press (SettingsWindow) 'Show Discord in the hub'; Start-Sleep 1; Quit; Launch; Away
 }
 Check 'Damaged settings are recovered' { Quit; '{ broken' | Set-Content "$data\settings.json"; Launch; Assert (HubProc) 'not running'; Get-ChildItem $data -Filter 'settings*' | ForEach-Object Name }
 Check 'Ended by force, starts again' { Stop-Process (HubProc) -Force; Start-Sleep 1; Launch; Assert (HubProc) 'not running' }

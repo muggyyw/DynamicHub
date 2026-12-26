@@ -8,6 +8,8 @@ mod audio;
 #[cfg(windows)]
 mod clip;
 #[cfg(windows)]
+mod discord;
+#[cfg(windows)]
 mod disk;
 #[cfg(windows)]
 mod drop;

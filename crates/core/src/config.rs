@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
-pub const SCHEMA: u32 = 3;
+pub const SCHEMA: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -39,8 +39,10 @@ pub enum ClickAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Fullscreen {
-    #[default]
     Hide,
+    /// Hidden, but notifications still appear for a moment.
+    #[default]
+    Notify,
     /// Stay visible over fullscreen windows.
     Show,
 }
@@ -119,6 +121,10 @@ pub struct Settings {
     /// Hold Windows' own banners back while the hub shows notifications.
     pub only_hub: bool,
     pub visualizer: bool,
+    /// The user's own application at Discord, through which its local interface is used.
+    pub discord_app: String,
+    /// Show the messages Discord notifies about, also when Windows does not.
+    pub discord_notify: bool,
     // Interaction
     pub click: ClickAction,
     pub hover_expand: bool,
@@ -176,7 +182,7 @@ impl Default for Settings {
             align: Align::Center,
             offset_x: 0,
             offset_y: 8,
-            fullscreen: Fullscreen::Hide,
+            fullscreen: Fullscreen::Notify,
             widgets: widgets::default_prefs(),
             expire_secs: 4,
             auto_expand: false,
@@ -190,6 +196,8 @@ impl Default for Settings {
             sound_volume: 0.5,
             only_hub: true,
             visualizer: true,
+            discord_app: String::new(),
+            discord_notify: true,
             click: ClickAction::Expand,
             hover_expand: false,
             hover_delay: 350,
@@ -272,6 +280,9 @@ impl Settings {
         self.refresh_ms = self.refresh_ms.clamp(500, 10_000);
         self.focus_minutes = self.focus_minutes.clamp(1, 180);
         self.break_minutes = self.break_minutes.clamp(1, 60);
+        if !crate::discord::valid_id(&self.discord_app) {
+            self.discord_app.clear();
+        }
         self.shortcuts.truncate(50);
         self.favorites.truncate(100);
         for (h, def) in [
@@ -315,6 +326,10 @@ fn migrate(v: &mut Value) -> Option<()> {
     if from < 3 && o.get("idle").is_some_and(|i| i == "time") {
         o.remove("idle");
     }
+    // Schema 4 lets notifications through over games; hiding everything was the default before.
+    if from < 4 && o.get("fullscreen").is_some_and(|f| f == "hide") {
+        o.remove("fullscreen");
+    }
     Some(())
 }
 
@@ -344,6 +359,14 @@ mod tests {
         assert_eq!(idle(r#"{"schema":2,"idle":"time"}"#), IdleContent::LastTab);
         assert_eq!(idle(r#"{"schema":2,"idle":"icon"}"#), IdleContent::Icon);
         assert_eq!(idle(r#"{"schema":3,"idle":"time"}"#), IdleContent::Time);
+    }
+
+    #[test]
+    fn migrates_the_fullscreen_default() {
+        let f = |j: &str| Settings::from_json(j.as_bytes()).unwrap().fullscreen;
+        assert_eq!(f(r#"{"schema":3,"fullscreen":"hide"}"#), Fullscreen::Notify);
+        assert_eq!(f(r#"{"schema":3,"fullscreen":"show"}"#), Fullscreen::Show);
+        assert_eq!(f(r#"{"schema":4,"fullscreen":"hide"}"#), Fullscreen::Hide);
     }
 
     #[test]

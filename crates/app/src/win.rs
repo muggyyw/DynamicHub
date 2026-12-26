@@ -292,19 +292,23 @@ pub fn system_h24() -> bool {
     let s = from_wide(&b);
     s.is_empty() || s.contains('H')
 }
+fn version_text(n: &str) -> Option<String> {
+    let (mut b, mut len) = ([0u16; 64], 128u32);
+    unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), &HSTRING::from(n), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut len))
+    }
+    .is_ok()
+    .then(|| from_wide(&b))
+}
+/// The registry still calls Windows 11 "10"; the build number tells them apart.
+pub fn windows_10() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| version_text("CurrentBuildNumber").and_then(|b| b.parse::<u32>().ok()).is_some_and(|b| b < 22000))
+}
 pub fn windows_version() -> String {
-    let v = |n: &str| {
-        let (mut b, mut len) = ([0u16; 64], 128u32);
-        unsafe {
-            RegGetValueW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), &HSTRING::from(n), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut len))
-        }
-        .is_ok()
-        .then(|| from_wide(&b))
-    };
-    let build = v("CurrentBuildNumber").unwrap_or_default();
-    // The registry still calls Windows 11 "10".
-    let n = if build.parse::<u32>().unwrap_or(0) >= 22000 { "11" } else { "10" };
-    let v = v("DisplayVersion").map_or(String::new(), |v| format!("{v} "));
+    let build = version_text("CurrentBuildNumber").unwrap_or_default();
+    let n = if windows_10() { "10" } else { "11" };
+    let v = version_text("DisplayVersion").map_or(String::new(), |v| format!("{v} "));
     format!("Windows {n} {v}(build {build})")
 }
 

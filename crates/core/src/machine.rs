@@ -39,6 +39,8 @@ pub struct HubMachine {
     pub hidden: bool,
     /// A fullscreen app, game or presentation owns the monitor.
     pub fullscreen: bool,
+    /// Notifications may appear over it all the same.
+    pub over: bool,
     pub dnd: bool,
     pub dragging: bool,
     pub notification: bool,
@@ -96,7 +98,7 @@ impl HubMachine {
         } else if let Some(w) = self.panel {
             // Opened on purpose (hotkey), so it wins over fullscreen suppression.
             HubState::Panel(w)
-        } else if self.fullscreen {
+        } else if self.fullscreen && !(self.over && self.notification) {
             HubState::Suppressed
         } else if self.notification {
             HubState::Notification
@@ -161,6 +163,16 @@ mod tests {
         m.settle();
         m.activities = 1;
         assert_eq!(m.state(), HubState::Compact);
+    }
+
+    #[test]
+    fn notifications_can_appear_over_a_game() {
+        let mut m = HubMachine { fullscreen: true, over: true, activities: 1, ..Default::default() };
+        assert_eq!(m.state(), HubState::Suppressed, "nothing else does");
+        m.notification = true;
+        assert_eq!(m.state(), HubState::Notification);
+        m.hidden = true;
+        assert_eq!(m.state(), HubState::Hidden);
     }
 
     #[test]

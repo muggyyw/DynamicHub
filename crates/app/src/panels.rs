@@ -1,6 +1,6 @@
 //! Content of the capsule in every state, and of each widget panel.
 use crate::{gfx::*, model::*, ui::*, win};
-use hub_core::{clipboard::Content, config::IdleContent, datetime::{Date, DateTime}, format as f, machine::HubState, shelf::Info,
+use hub_core::{clipboard::Content, config::IdleContent, datetime::{Date, DateTime}, discord::Voice, format as f, machine::HubState, shelf::Info,
     theme::Color, timers::Kind, transfer::{Collision, Op}, widgets::WidgetId};
 
 pub const TABS_H: f32 = 34.0;
@@ -36,7 +36,11 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
         }
         HubState::Compact => (250.0, 40.0),
         HubState::Multiple => (286.0, 40.0),
-        HubState::Expanded => (350.0, if m.acts.primary().is_some_and(|a| a.widget == WidgetId::Media) { 124.0 } else { 104.0 }),
+        HubState::Expanded => (350.0, match m.acts.primary().map(|a| a.widget) {
+            Some(WidgetId::Media) if m.player_volume().is_some() => 158.0,
+            Some(WidgetId::Media) => 124.0,
+            _ => 104.0,
+        }),
         HubState::Notification if m.notices.front().is_some_and(|n| n.update) => (350.0, 122.0),
         HubState::Notification => (350.0, if m.notices.front().is_some_and(|n| !n.body.is_empty()) { 80.0 } else { 58.0 }),
         HubState::DragDrop => (280.0, 84.0),
@@ -45,7 +49,14 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
             TABS_H + 2.0 * PAD + 4.0
                 + match w {
                     WidgetId::Quick => 162.0 + 60.0 * (m.s.shortcuts.len() / 5 + 1).min(3) as f32,
-                    WidgetId::Media => if m.media.sessions.len() > 1 { 212.0 } else { 172.0 },
+                    WidgetId::Media => {
+                        172.0 + if m.media.sessions.len() > 1 { 40.0 } else { 0.0 } + if m.player_volume().is_some() { 40.0 } else { 0.0 }
+                    }
+                    WidgetId::Discord => match m.voice() {
+                        Some(v) if m.forms.sounds && !v.sounds.is_empty() => 320.0,
+                        Some(v) => v.channel.as_ref().map_or(120.0, |c| (90.0 + 32.0 * c.people.len().max(1) as f32).min(320.0)),
+                        None => 210.0,
+                    },
                     WidgetId::Audio => (158.0 + 40.0 * m.audio.apps.len().max(1) as f32).min(340.0),
                     WidgetId::Timers => if m.timers.list.is_empty() { 252.0 } else { 330.0 },
                     WidgetId::System => 236.0,
@@ -376,6 +387,17 @@ fn compact(ui: &mut Ui, m: &mut Model, q: R) {
             ui.text(b.take_right(48.0), &f::percent(p.level, lang), Font::BodyStrong, th.text, Al::Right);
             ui.text(b, ui.t(if low { "battery.low" } else if p.charging { "battery.charging" } else if p.plugged { "battery.plugged" } else { "battery.on" }), Font::Body, th.text2, Al::Left);
         }
+        WidgetId::Discord => {
+            let Some((v, c)) = m.voice().and_then(|v| Some((v, v.channel.as_ref()?))) else { return };
+            let (icon, col) = voice_icon(v, &th);
+            let (name, n) = (c.name.clone(), c.people.len().to_string());
+            ui.p.icon(lead, icon, 16.0, col);
+            let t = b.take_right(38.0);
+            ui.p.icon(r(t.x, t.y, 16.0, t.h), if v.sharing == Some(true) { "screen-share" } else { "messages-square" }, 13.0, th.text2);
+            ui.text(r(t.x + 18.0, t.y, t.w - 18.0, t.h), &n, Font::Caption, th.text2, Al::Right);
+            b.w -= 6.0;
+            ui.text(b, &name, Font::BodyStrong, th.text, Al::Left);
+        }
         WidgetId::Shelf => {
             ui.p.icon(lead, "inbox", 16.0, th.accent);
             let t = ui.t("shelf.count").replace("{}", &m.shelf.items.len().to_string());
@@ -514,6 +536,12 @@ fn upright_bits(m: &Model, s: HubState) -> Vec<Bit> {
                 v.extend([Bit::Icon(battery_icon(&p), if low { th.error } else if p.plugged { th.success } else { th.text }), Bit::Small(f::percent(p.level, lang), th.text)]);
             }
         }
+        WidgetId::Discord => {
+            if let Some((x, c)) = m.voice().and_then(|x| Some((x, x.channel.as_ref()?))) {
+                let (icon, col) = voice_icon(x, &th);
+                v.extend([Bit::Icon(icon, col), Bit::Small(c.people.len().to_string(), th.text)]);
+            }
+        }
         WidgetId::Shelf => v.extend([Bit::Icon("inbox", th.accent), Bit::Strong(m.shelf.items.len().to_string())]),
         _ => {}
     }
@@ -613,6 +641,7 @@ fn expanded(ui: &mut Ui, m: &mut Model, q: R) {
             ui.caption(r(top.x, top.y + 25.0, top.w, 18.0), if s.artist.is_empty() { &s.app } else { &s.artist });
             transport(ui, m, &s, ctl.center(112.0, 34.0), 34.0);
             seek(ui, m, &s, r(b.x, b.y + 58.0, b.w, 28.0));
+            player_row(ui, m, r(b.x, b.y + 94.0, b.w, 32.0));
         }
         WidgetId::Audio => {
             volume_row(ui, m, r(b.x, b.y + 2.0, b.w, 32.0), false);
@@ -650,6 +679,15 @@ fn expanded(ui: &mut Ui, m: &mut Model, q: R) {
             ui.text(r(b.x + 58.0, b.y + 10.0, 120.0, 30.0), &f::percent(p.level, lang), Font::Heading, th.text, Al::Left);
             let s = battery_detail(m, &p);
             ui.caption(r(b.x + 58.0, b.y + 40.0, b.w - 58.0, 18.0), &s);
+        }
+        WidgetId::Discord => {
+            let Some(c) = m.voice().and_then(|v| v.channel.clone()) else { return };
+            let n = ui.t("dc.people").replace("{}", &c.people.len().to_string());
+            let mut t = title;
+            let w = ui.p.g.measure(&n, Font::Caption) + 6.0;
+            ui.text(t.take_right(w), &n, Font::Caption, th.text2, Al::Right);
+            ui.text(t, &c.name, Font::BodyStrong, th.text, Al::Left);
+            voice_row(ui, m, r(b.x, b.y + 32.0, b.w, 38.0), false);
         }
         WidgetId::Shelf => {
             let t = ui.t("shelf.count").replace("{}", &m.shelf.items.len().to_string());
@@ -808,6 +846,147 @@ fn volume_row(ui: &mut Ui, m: &mut Model, mut q: R, mic: bool) {
     }
 }
 
+/// Volume of the program that is playing, apart from the volume of the computer.
+fn player_row(ui: &mut Ui, m: &mut Model, mut q: R) {
+    let Some(e) = m.player_volume() else { return };
+    let name = ui.t("media.volume").replace("{}", &e.name);
+    let mute = format!("{} {}", ui.t(if e.muted { "unmute" } else { "mute" }), e.name);
+    if ui.icon_toggle(id("plmute", 0), q.take_left(36.0).center(36.0, 32.0), volume_icon(&e), &mute, e.muted, true) {
+        m.set_player(None, Some(!e.muted));
+    }
+    q.take_left(6.0);
+    let text = f::percent(e.volume, m.lang);
+    ui.text(q.take_right(42.0), &text, Font::Caption, ui.th.text2, Al::Right);
+    let c = if e.muted { ui.th.muted } else { media_color(ui, m) };
+    if let Some(n) = ui.slider(id("plvol", 0), q, e.volume, 0.0, 1.0, &name, &text, c) {
+        m.set_player(Some(n), (e.muted && n > 0.0).then_some(false));
+    }
+}
+
+fn voice_icon(v: &Voice, th: &hub_core::theme::Theme) -> (&'static str, Color) {
+    if v.deaf {
+        ("headphone-off", th.error)
+    } else if v.mute {
+        ("mic-off", th.error)
+    } else {
+        ("mic", th.success)
+    }
+}
+
+/// The buttons of a voice channel. `panel`: the sounds are shown in place.
+fn voice_row(ui: &mut Ui, m: &mut Model, q: R, panel: bool) {
+    let Some(v) = m.voice().cloned() else { return };
+    let inside = v.channel.is_some();
+    let silent = v.mute || v.deaf;
+    let sharing = v.sharing == Some(true);
+    let sounds = panel && m.forms.sounds;
+    let all = [
+        (true, if silent { "mic-off" } else { "mic" }, if silent { "dc.unmute" } else { "dc.mute" }, silent, DiscordCmd::Mute(!silent)),
+        (true, if v.deaf { "headphone-off" } else { "headphones" }, if v.deaf { "dc.undeafen" } else { "dc.deafen" }, v.deaf, DiscordCmd::Deafen(!v.deaf)),
+        (v.sharing.is_some() && inside, if sharing { "screen-share-off" } else { "screen-share" }, if sharing { "dc.unshare" } else { "dc.share" }, sharing, DiscordCmd::Share),
+        (inside, "phone-off", "dc.leave", false, DiscordCmd::Leave),
+    ];
+    let board = inside && !v.sounds.is_empty();
+    let n = all.iter().filter(|b| b.0).count() + board as usize;
+    let w = (q.w - 8.0 * (n - 1) as f32) / n as f32;
+    let mut q = q;
+    for (i, (_, icon, name, on, cmd)) in all.into_iter().enumerate().filter(|b| b.1.0) {
+        if i == 3 && board {
+            let c = q.take_left(w);
+            q.take_left(8.0);
+            ui.p.fill(c, 10.0, ui.th.surface2);
+            if ui.icon_toggle(id("dcvoice", 9), c, "music", ui.t("dc.sounds"), sounds, true) {
+                m.forms.sounds = !sounds;
+                if !panel {
+                    m.go(Cmd::Open(WidgetId::Discord));
+                }
+            }
+        }
+        let c = q.take_left(w);
+        q.take_left(8.0);
+        ui.p.fill(c, 10.0, ui.th.surface2);
+        let hit = if i == 3 {
+            ui.icon_button_with(id("dcvoice", i), c, icon, ui.t(name), 16.0, ui.th.error, true)
+        } else {
+            ui.icon_toggle(id("dcvoice", i), c, icon, ui.t(name), on, true)
+        };
+        if hit {
+            m.go(Cmd::Discord(cmd));
+        }
+    }
+}
+
+fn discord(ui: &mut Ui, m: &mut Model, mut q: R) {
+    let v = match m.discord.clone() {
+        Link::On(v) => v,
+        Link::Absent => return ui.empty(q, "messages-square", ui.t("dc.absent"), ui.t("dc.absent.d")),
+        Link::Asking => return ui.empty(q, "messages-square", ui.t("dc.asking"), ui.t("dc.asking.d")),
+        Link::Ready(why) if why != "dc.bad_id" => {
+            let hint = ui.t(if why.is_empty() { "dc.ready.d" } else { why });
+            if off(ui, m, q, "messages-square", ui.t("dc.ready"), hint, ui.t("dc.connect")) {
+                m.go(Cmd::Discord(DiscordCmd::Connect));
+            }
+            return;
+        }
+        Link::Off | Link::Ready(_) => {
+            if off(ui, m, q, "messages-square", ui.t("dc.setup"), ui.t("dc.setup.d"), ui.t("dc.setup.go")) {
+                m.go(Cmd::Settings(Some(crate::settings::DISCORD_PAGE)));
+            }
+            return;
+        }
+    };
+    let h = heading(ui, &mut q, v.channel.as_ref().map_or(ui.t("dc.nowhere"), |c| c.name.as_str()));
+    if let Some(c) = &v.channel {
+        let n = ui.t("dc.people").replace("{}", &c.people.len().to_string());
+        ui.text(r(h.right() - 90.0, h.y - 2.0, 90.0, 22.0), &n, Font::Caption, ui.th.text2, Al::Right);
+    }
+    q.take_top(4.0);
+    voice_row(ui, m, q.take_top(40.0), true);
+    q.take_top(12.0);
+    let Some(c) = v.channel else {
+        ui.caption(q.take_top(18.0), ui.t("dc.nowhere.d"));
+        return;
+    };
+    if m.forms.sounds && !v.sounds.is_empty() {
+        let w = (q.w - 6.0) / 3.0;
+        ui.scroll(id("dcsounds", 0), q, |ui, o| {
+            for (i, s) in v.sounds.iter().enumerate() {
+                let c = r(o.x + (i % 3) as f32 * w, o.y + (i / 3) as f32 * 38.0, w - 6.0, 32.0);
+                if ui.visible(c) && ui.button(id("dcsound", i), c, &s.name, false) {
+                    m.go(Cmd::Discord(DiscordCmd::Play(s.clone())));
+                }
+            }
+            v.sounds.len().div_ceil(3) as f32 * 38.0
+        });
+        return;
+    }
+    ui.scroll(id("dcpeople", 0), q, |ui, o| {
+        let th = ui.th;
+        for (i, p) in c.people.iter().enumerate() {
+            let mut c = r(o.x, o.y + i as f32 * 32.0, o.w - 6.0, 30.0);
+            if !ui.visible(c) {
+                continue;
+            }
+            let dot = c.take_left(30.0).center(22.0, 22.0);
+            ui.p.fill(dot, 11.0, th.elevated);
+            ui.p.icon(dot, "user", 12.0, th.text2);
+            let a = ui.anim(id("dcspeak", i), 2, p.speaking as u8 as f32, ui.motion.content());
+            if a > 0.0 {
+                ui.p.stroke(dot, 11.0, 2.0, th.success.fade(a));
+            }
+            c.take_left(4.0);
+            if p.deaf {
+                ui.p.icon(c.take_right(22.0), "headphone-off", 13.0, th.error);
+            }
+            if p.muted {
+                ui.p.icon(c.take_right(22.0), "mic-off", 13.0, th.error);
+            }
+            ui.text(c, &p.name, Font::Body, if p.speaking { th.text } else { th.text2 }, Al::Left);
+        }
+        c.people.len() as f32 * 32.0
+    });
+}
+
 fn heading(ui: &mut Ui, q: &mut R, s: &str) -> R {
     let h = q.take_top(26.0);
     ui.text(r(h.x, h.y - 2.0, h.w, 22.0), s, Font::Title, ui.th.text, Al::Left);
@@ -856,6 +1035,7 @@ fn panel(ui: &mut Ui, m: &mut Model, w: WidgetId, q: R) {
         WidgetId::Calendar => calendar(ui, m, b),
         WidgetId::Launcher => launcher(ui, m, b),
         WidgetId::Notifications => notifications(ui, m, b),
+        WidgetId::Discord => discord(ui, m, b),
         WidgetId::Battery => {}
     }
 }
@@ -968,6 +1148,10 @@ fn media(ui: &mut Ui, m: &mut Model, mut q: R) {
         seek(ui, m, &s, line);
     }
     transport(ui, m, &s, q.take_top(40.0).center(180.0, 40.0), 40.0);
+    if m.player_volume().is_some() {
+        q.take_top(6.0);
+        player_row(ui, m, q.take_top(34.0));
+    }
     if m.media.sessions.len() > 1 {
         q.take_top(8.0);
         let list: Vec<_> = m.media.sessions.iter().map(|s| (s.id.clone(), s.app.clone())).collect();
