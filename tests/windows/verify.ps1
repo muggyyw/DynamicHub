@@ -462,7 +462,9 @@ Check 'Frame times while animating' {
 }
 
 Check 'A new version is offered; later means later' {
-  Quit; Launch @('--test-update'); Away; [void](Need (Hub) 'Update'); Start-Sleep -Milliseconds 700; Shot '65-update-question'; $t = 'A new version is available'; [void](Need (Hub) $t)
+  Quit; Launch @('--test-update'); Away
+  # The Store service of Windows answers first, which can take a while.
+  Assert (Until { Find (Hub) 'Update' } 30000) "not offered; $((Get-Content "$data\diagnostics.log" | Select-String '\[update\]' | Select-Object -Last 1).Line)"; Start-Sleep -Milliseconds 700; Shot '65-update-question'; $t = 'A new version is available'; [void](Need (Hub) $t)
   Press (Hub) 'Later'; Start-Sleep 1; Assert (-not (Find (Hub) 'Update')) 'still asking'
   $until = (Get-Content "$data\settings.json" -Raw | ConvertFrom-Json).update_after; Assert ($until -gt [DateTimeOffset]::UtcNow.AddDays(2).ToUnixTimeMilliseconds()) "stored: $until"
   Quit; Launch @('--test-update'); Away; Start-Sleep 3; Assert (-not (Find (Hub) 'Update')) 'asked again at once'
