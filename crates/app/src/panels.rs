@@ -53,7 +53,7 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
                         172.0 + if m.media.sessions.len() > 1 { 40.0 } else { 0.0 } + if m.player_volume().is_some() { 40.0 } else { 0.0 }
                     }
                     WidgetId::Discord => match m.voice() {
-                        Some(v) if m.forms.sounds && !v.sounds.is_empty() => 320.0,
+                        Some(v) if m.forms.sounds && !v.sounds.is_empty() => (90.0 + 38.0 * v.sounds.len().div_ceil(3) as f32).min(320.0),
                         Some(v) => v.channel.as_ref().map_or(120.0, |c| (90.0 + 32.0 * c.people.len().max(1) as f32).min(320.0)),
                         None => 210.0,
                     },

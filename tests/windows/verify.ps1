@@ -88,7 +88,7 @@ function Press($h, $name, [switch]$Last) {
 }
 function MouseOn($h, $name) { $q = (Need $h $name).Current.BoundingRectangle; Click ([int]($q.X + $q.Width / 2)) ([int]($q.Y + $q.Height / 2)) }
 # Standing at a side the capsule itself can be tall, but only a panel is wide as well.
-function OpenHub { $r = Rect (Hub); if ($r.B - $r.T -lt 150 -or $r.R - $r.L -lt 150) { Key $CTRL, $ALT, $SPACE; Start-Sleep -Milliseconds 700 } }
+function OpenHub { $r = Rect (Hub); if ($r.B - $r.T -lt 170 -or $r.R - $r.L -lt 150) { Key $CTRL, $ALT, $SPACE; Start-Sleep -Milliseconds 700 } }
 function Panel($tab) { OpenHub; Press (Hub) $tab; Start-Sleep -Milliseconds 500 }
 function CloseHub { Key $ESC; Start-Sleep -Milliseconds 600 }
 function SettingsWindow { [N]::FindWindow('DynamicHub.Settings', [NullString]::Value) }
