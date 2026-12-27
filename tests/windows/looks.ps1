@@ -25,11 +25,10 @@ Check 'The looks can be chosen in the settings' {
 }
 foreach ($look in 'classic', 'notch', 'notch_cover', 'bubbles', 'cover') {
   Check "Look ${look}: every state" {
-    Configure @{ look = $look; last_tab = $null }; Start-Sleep 1; Shot "10-$look-1-idle"; $r = Rect (Hub); $o = "idle $($r.R - $r.L)x$($r.B - $r.T) at $($r.L),$($r.T)"
+    Configure @{ look = $look; last_tab = $null; dock = 'top'; along = 0.5 }; Start-Sleep 1; Shot "10-$look-1-idle"; $r = Rect (Hub); $o = "idle $($r.R - $r.L)x$($r.B - $r.T) at $($r.L),$($r.T)"
     Music $true; Away; Start-Sleep 1; Shot "10-$look-2-music"
     $m = Mid; Click $m[0] $m[1]; Start-Sleep 1; [void](Need (Hub) 'Pause'); Shot "10-$look-3-expanded"
     Panel 'Media'; Away; Start-Sleep 1; Shot "10-$look-4-panel"; CloseHub; Away
-    Panel 'Timers'; Press (Hub) '15 min'; Start-Sleep -Milliseconds 300; Shot "10-$look-5-timers"; CloseHub; Away; Start-Sleep 1; Shot "10-$look-6-music-timer"
     $o
   }
   Check "Look ${look}: at the top it hangs where it should" {
@@ -46,27 +45,33 @@ foreach ($look in 'classic', 'notch', 'notch_cover', 'bubbles', 'cover') {
       "left $($l -join ','), right $($z -join ',')"
     }
   }
+  # A timer comes before the music, which moves to the side.
+  Check "Look ${look}: timer beside the music" {
+    Panel 'Timers'; Press (Hub) '15 min'; Start-Sleep -Milliseconds 300; Shot "10-$look-5-timers"; CloseHub; Away; Start-Sleep 1; Shot "10-$look-6-music-timer"
+    [void](Need (Hub) '*Timer*' $true)
+  }
   if ($look -eq 'bubbles') {
     Check 'Bubbles: each has its place, opens its panel, gaps let clicks through' {
-      $t = Seen '*Timers*'; $c = Seen 'Processor*'; $m = Seen '*Show activity*'; $r = Rect (Hub)
+      $t = Seen '*Verification tone*'; $c = Seen 'Processor*'
       Assert ($c[0] -lt $b.Width / 2 -and $t[0] -gt $b.Width / 2) 'wrong sides'; Assert (OfHub $t[0] $t[1]) 'bubble missing'
       Assert (-not (OfHub ($t[0] - $t[2] / 2 - 4) $t[1])) 'the gap holds the mouse'
-      Click $t[0] $t[1]; Start-Sleep 1; [void](Need (Hub) '*Stopwatch*' $true); Shot '11-bubbles-timers'
+      Click $t[0] $t[1]; Start-Sleep 1; [void](Need (Hub) 'Pause'); Shot '11-bubbles-media'
       MouseOn (Hub) 'Sound'; Start-Sleep 1; Shot '11-bubbles-sound'; [void](Need (Hub) 'Volume'); CloseHub; Away; Start-Sleep 1
       Click $c[0] $c[1]; Start-Sleep 2; Shot '11-bubbles-system'; [void](Need (Hub) '*GB*' $true); CloseHub; Away
-      "processor at $($c[0]), timer at $($t[0])"
+      "processor at $($c[0]), music at $($t[0])"
     }
   }
   Check "Look ${look}: sides, anywhere and back" {
     $n = $b.Width; $o = @()
     foreach ($q in @('left', 2, 0.45), @('right', ($n - 3), 0.45), @('free', ($n * 0.4), 0.5), @('low', ($n * 0.5), 0.85), @('top', ($n / 2), 0.0)) {
-      $y = [int]($b.Height * $q[2]); $from = Seen $(if ($look -eq 'bubbles') { 'Show activity' } else { '*' })
+      $y = [int]($b.Height * $q[2]); $from = Seen 'Show activity'
       # Held at the capsule, not at the middle of the window with its bubbles.
       [void][N]::SetCursorPos($from[0], $from[1]); Start-Sleep -Milliseconds 150; [N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60
       foreach ($k in 1..25) { [void][N]::SetCursorPos($from[0] + ($q[1] - $from[0]) * $k / 25, $from[1] + ($y - $from[1]) * $k / 25); Start-Sleep -Milliseconds 16 }
       Start-Sleep -Milliseconds 400; Shot "20-$look-$($q[0])-held"; [N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 300; Away; Start-Sleep 1; Shot "20-$look-$($q[0])"
       $r = Rect (Hub); $w = $(if ($q[0] -eq 'low') { 'free' } else { $q[0] }); Assert ((Saved).dock -eq $w) "$($q[0]) stored as $((Saved).dock)"
       Assert ($r.L -ge 0 -and $r.T -ge 0 -and $r.R -le $n -and $r.B -le $b.Height) "$($q[0]) leaves the screen: $($r.L),$($r.T),$($r.R),$($r.B)"
+      if ($q[0] -eq 'top') { $c = Seen 'Show activity'; Assert ([math]::Abs($c[0] - $n / 2) -le 30) "back at the top at $($c[0])" }
       if ($look -like 'notch*') { if ($q[0] -eq 'left') { Assert ($r.L -eq 0) "left $($r.L)" }; if ($q[0] -eq 'right') { Assert ($r.R -eq $n) "right $($r.R)" }; if ($q[0] -eq 'top') { Assert ($r.T -eq 0) "top $($r.T)" } }
       OpenHub; Away; Start-Sleep 1; Shot "20-$look-$($q[0])-panel"; $r = Rect (Hub); Assert ($r.B - $r.T -gt 150) 'no panel'
       Assert ($r.L -ge 0 -and $r.T -ge 0 -and $r.R -le $n -and $r.B -le $b.Height) "$($q[0]): panel leaves the screen"; CloseHub; Away; Start-Sleep -Milliseconds 400; $o += "$($q[0]) $($r.L),$($r.T)"
