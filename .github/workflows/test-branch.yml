@@ -1,0 +1,108 @@
+name: Test branch
+on:
+  push:
+    branches: [test-1.7.0]
+permissions:
+  contents: write
+jobs:
+  store:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cargo build --release -p dynamic-hub --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force dist, out | Out-Null
+          powershell -NoProfile -File packaging\msix\build.ps1 -Exe target\x86_64-pc-windows-msvc\release\DynamicHub.exe
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item dist\*.msix out\
+      - shell: powershell
+        timeout-minutes: 12
+        run: .\tests\windows\store.ps1 -Stage dist\msix -Out out -Certify (Get-ChildItem dist\*.msix).FullName
+      - if: always()
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($i in 1..8) {
+            git fetch -q origin test-1.7.0
+            git checkout -q -f --detach FETCH_HEAD
+            New-Item -ItemType Directory -Force results/store | Out-Null
+            Copy-Item -Recurse -Force out/* results/store/
+            git add -f results/store
+            git commit -q -m "store ${{ github.sha }}"
+            git push -q origin HEAD:test-1.7.0
+            if (-not $LASTEXITCODE) { exit 0 }
+            Start-Sleep 5
+          }
+          exit 1
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cargo build --release -p dynamic-hub --target x86_64-pc-windows-msvc
+          cargo build -p dynamic-hub --example media_session --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress | Out-Null }
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V2 "/DVERSION=$v" "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi
+      - shell: powershell
+        timeout-minutes: 20
+        run: .\tests\windows\verify.ps1 -Setup (Get-ChildItem dist\*-setup.exe).FullName -Out out -MediaHelper target\x86_64-pc-windows-msvc\debug\examples\media_session.exe
+      - if: always()
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($i in 1..8) {
+            git fetch -q origin test-1.7.0
+            git checkout -q -f --detach FETCH_HEAD
+            New-Item -ItemType Directory -Force results/verify | Out-Null
+            Copy-Item -Recurse -Force out/* results/verify/
+            git add -f results/verify
+            git commit -q -m "verify ${{ github.sha }}"
+            git push -q origin HEAD:test-1.7.0
+            if (-not $LASTEXITCODE) { exit 0 }
+            Start-Sleep 5
+          }
+          exit 1
+  looks:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cargo build --release -p dynamic-hub --target x86_64-pc-windows-msvc
+          cargo build -p dynamic-hub --example media_session --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress | Out-Null }
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V2 "/DVERSION=$v" "/DEXE=..\target\x86_64-pc-windows-msvc\release\DynamicHub.exe" installer\hub.nsi
+      - shell: powershell
+        timeout-minutes: 20
+        run: .\tests\windows\verify.ps1 -Setup (Get-ChildItem dist\*-setup.exe).FullName -Looks -Out out -MediaHelper target\x86_64-pc-windows-msvc\debug\examples\media_session.exe
+      - if: always()
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($i in 1..8) {
+            git fetch -q origin test-1.7.0
+            git checkout -q -f --detach FETCH_HEAD
+            New-Item -ItemType Directory -Force results/looks | Out-Null
+            Copy-Item -Recurse -Force out/* results/looks/
+            git add -f results/looks
+            git commit -q -m "looks ${{ github.sha }}"
+            git push -q origin HEAD:test-1.7.0
+            if (-not $LASTEXITCODE) { exit 0 }
+            Start-Sleep 5
+          }
+          exit 1
