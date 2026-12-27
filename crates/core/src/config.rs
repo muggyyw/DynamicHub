@@ -27,6 +27,31 @@ pub enum IdleContent {
     Icon,
 }
 
+/// The shape of the hub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    #[default]
+    Classic,
+    /// Grows out of the screen edge it is attached to.
+    Notch,
+    NotchCover,
+    /// Every activity in a bubble of its own beside the capsule.
+    Bubbles,
+    /// Takes its colours from the artwork of what is playing.
+    Cover,
+}
+
+impl Look {
+    pub const ALL: [Self; 5] = [Self::Classic, Self::Notch, Self::NotchCover, Self::Bubbles, Self::Cover];
+    pub fn notch(self) -> bool {
+        matches!(self, Self::Notch | Self::NotchCover)
+    }
+    pub fn cover(self) -> bool {
+        matches!(self, Self::Cover | Self::NotchCover)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ClickAction {
@@ -90,6 +115,7 @@ pub struct Settings {
     pub tray_icon: bool,
     // Appearance
     pub appearance: Appearance,
+    pub look: Look,
     pub accent: String,
     pub media_accent: bool,
     pub opacity: f32,
@@ -170,6 +196,7 @@ impl Default for Settings {
             time_format: TimeFormat::System,
             tray_icon: true,
             appearance: Appearance::Dark,
+            look: Look::Classic,
             accent: "#8DA8F8".into(),
             media_accent: true,
             opacity: 1.0,

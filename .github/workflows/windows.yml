@@ -55,6 +55,11 @@ jobs:
         shell: powershell
         timeout-minutes: 20
         run: .\tests\windows\verify.ps1 -Setup (Get-ChildItem dist\*-setup.exe).FullName -Out out -Package dist\msix -MediaHelper target\x86_64-pc-windows-msvc\debug\examples\media_session.exe
+      - name: Verify the looks
+        if: success() || failure()
+        shell: powershell
+        timeout-minutes: 20
+        run: .\tests\windows\verify.ps1 -Looks -Setup (Get-ChildItem dist\*-setup.exe).FullName -Out out\looks -MediaHelper target\x86_64-pc-windows-msvc\debug\examples\media_session.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -67,8 +72,8 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path out/report.md) {
-            Get-Content out/report.md | Add-Content $env:GITHUB_STEP_SUMMARY
-            Select-String -Path out/report.md -Pattern 'FAIL|failed\.$' | ForEach-Object { "::notice::$($_.Line)" }
+            Get-Content out/report.md, out/looks/report.md -ErrorAction SilentlyContinue | Add-Content $env:GITHUB_STEP_SUMMARY
+            Select-String -Path out/report.md, out/looks/report.md -ErrorAction SilentlyContinue -Pattern 'FAIL|failed\.$' | ForEach-Object { "::notice::$($_.Line)" }
           }
   release:
     if: startsWith(github.ref, 'refs/tags/v')

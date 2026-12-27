@@ -129,6 +129,36 @@ impl Theme {
         base
     }
 
+    /// For content on the colours of an artwork. Returns those colours too, deepened until every
+    /// text is readable on them, also on their lighter parts.
+    pub fn cover(raw: [Color; 2]) -> (Self, [Color; 2]) {
+        const WHITE: Color = Color::hex(0xFFFFFF);
+        let base = Self::new(true, WHITE);
+        let soft = raw[0].mix(WHITE, 0.86);
+        let quiet = raw[0].mix(WHITE, 0.80);
+        let deep = raw.map(|mut c| {
+            while quiet.contrast(c.mix(WHITE, 0.14)) < 4.5 {
+                c = c.mix(Color::hex(0), 0.06);
+            }
+            c
+        });
+        let glass = |a| WHITE.alpha(a);
+        let t = Self {
+            background: deep[0],
+            surface: glass(0.06),
+            surface2: glass(0.10),
+            elevated: glass(0.14),
+            text: WHITE,
+            text2: soft,
+            muted: quiet,
+            border: glass(0.10),
+            accent: soft,
+            hover: glass(0.09),
+            ..base
+        };
+        (t, deep)
+    }
+
     /// Built from the user's Windows contrast theme.
     pub fn high_contrast(bg: Color, text: Color, highlight: Color, highlight_text: Color, disabled: Color) -> Self {
         Self {
@@ -167,6 +197,21 @@ mod tests {
                     }
                 }
                 assert!(t.accent.contrast(t.on_accent) >= 4.5, "{accent} dark={dark}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_is_readable_on_any_artwork() {
+        for a in [0x000000, 0xFFFFFF, 0xFFE000, 0x00FF80, 0xE8806A, 0x2F7B78, 0x808080, 0x0000FF] {
+            for b in [0xFFFFFF, 0x123C42, 0xFF0000] {
+                let (t, tones) = Theme::cover([Color::hex(a), Color::hex(b)]);
+                for bg in [tones[0], tones[1], tones[0].mix(tones[1], 0.5), tones[1].mix(Color::hex(0xFFFFFF), 0.14)] {
+                    for fg in [t.text, t.text2, t.muted, t.accent] {
+                        assert!(fg.contrast(bg) >= 4.5, "{a:06X} {b:06X}: {}", fg.contrast(bg));
+                    }
+                }
+                assert!(t.accent.contrast(t.on_accent) >= 4.5);
             }
         }
     }

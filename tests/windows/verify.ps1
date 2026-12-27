@@ -4,7 +4,7 @@
   takes screenshots and measures resource use. Writes report.md.
   It installs, changes and removes the product for the current user: use a test machine.
 #>
-param([Parameter(Mandatory)][string]$Setup, [string]$Out = 'out', [string]$Package, [string]$MediaHelper)
+param([Parameter(Mandatory)][string]$Setup, [string]$Out = 'out', [string]$Package, [string]$MediaHelper, [switch]$Looks)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -111,6 +111,16 @@ function Meter($name, $seconds) {
   Note ("| measured | $name | {0:N3} % of one core, {1:N3} % of all {2}; working set {3:N1} MB, private working set $pw MB, private bytes {4:N1} MB; {5} threads, {6} handles, {7} GDI |" -f $of1, ($of1 / $n), $n, ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $p.Threads.Count, $p.HandleCount, [N]::GetGuiResources($p.Handle, 0))
 }
 
+function Saved { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
+function Pull($x, $y, $shot) {
+  $r = Rect (Hub); $fx = ($r.L + $r.R) / 2; $fy = ($r.T + $r.B) / 2
+  [void][N]::SetCursorPos($fx, $fy); Start-Sleep -Milliseconds 150; [N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60
+  try {
+    foreach ($k in 1..25) { [void][N]::SetCursorPos($fx + ($x - $fx) * $k / 25, $fy + ($y - $fy) * $k / 25); Start-Sleep -Milliseconds 16; if ($shot -and $k -eq 12) { Shot "$shot-moving" } }
+    Start-Sleep -Milliseconds 500; if ($shot) { Shot "$shot-held" }
+  } finally { [N]::mouse_event(4, 0, 0, 0, 0) }
+  Start-Sleep -Milliseconds 300; Away; Start-Sleep -Milliseconds 1200; if ($shot) { Shot $shot }
+}
 # ---------------------------------------------------------------- environment
 $os = Get-CimInstance Win32_OperatingSystem; $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -143,6 +153,10 @@ Check 'Introduction can be completed through UI Automation' {
   foreach ($i in 2, 3, 4) { Press (SettingsWindow) 'Next'; Start-Sleep -Milliseconds 300; Shot "0$i-introduction" }
   Press (SettingsWindow) 'Get started'
   Assert (Until { (SettingsWindow) -eq [IntPtr]::Zero }) 'window stayed open'; Assert (HubProc) 'program ended'
+}
+if ($Looks) {
+  . "$PSScriptRoot\looks.ps1"
+  Note ""; Note "$script:failed failed."; exit [int]($script:failed -gt 0)
 }
 Away; Start-Sleep 1; Shot '05-idle'
 Check 'Capsule is centred at the top' { $r = Rect (Hub); $c = ($r.L + $r.R) / 2; Assert ([math]::Abs($c - $b.Width / 2) -le 1) "centre $c"; "$($r.R - $r.L)x$($r.B - $r.T) at $($r.L),$($r.T)" }
@@ -395,7 +409,6 @@ Check 'A notification appears over a fullscreen window for a moment' {
   Start-Sleep 6; Configure @{ fullscreen = 'notify' }; 'shown, no focus taken, hidden again; not shown when switched off'
 }
 
-function Saved { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
 # A stand-in for a game: writes the clicks it receives into its title. Covers the screen, or only its upper part.
 function Game($ms, $part, $clip) {
   $size = if ($part) { "Width=900;Height=420;Left=62;Top=0" } else { "WindowState='Maximized'" }
@@ -482,15 +495,6 @@ Check 'Pictures in the middle of an animation (half speed)' {
 }
 
 # ---------------------------------------------------------------- dragging the capsule
-function Pull($x, $y, $shot) {
-  $r = Rect (Hub); $fx = ($r.L + $r.R) / 2; $fy = ($r.T + $r.B) / 2
-  [void][N]::SetCursorPos($fx, $fy); Start-Sleep -Milliseconds 150; [N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60
-  try {
-    foreach ($k in 1..25) { [void][N]::SetCursorPos($fx + ($x - $fx) * $k / 25, $fy + ($y - $fy) * $k / 25); Start-Sleep -Milliseconds 16; if ($shot -and $k -eq 12) { Shot "$shot-moving" } }
-    Start-Sleep -Milliseconds 500; if ($shot) { Shot "$shot-held" }
-  } finally { [N]::mouse_event(4, 0, 0, 0, 0) }
-  Start-Sleep -Milliseconds 300; Away; Start-Sleep -Milliseconds 1200; if ($shot) { Shot $shot }
-}
 function Upright($side) {
   $r = Rect (Hub); $w = $r.R - $r.L; $h = $r.B - $r.T; $t = "${w}x$h at $($r.L),$($r.T)"
   Assert ($h -gt $w) "not upright: $t"

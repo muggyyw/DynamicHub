@@ -30,6 +30,8 @@ const T_FULL: usize = 2;
 const T_PLACE: usize = 3;
 const T_FRAME: usize = 4;
 const T_CONFINED: usize = 5;
+/// How far the notch flares out along the edge.
+const EAR: f32 = 14.0;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -75,7 +77,7 @@ struct Hub {
     state: HubState,
     key: String,
     prev: Option<HubState>,
-    shade_key: (i32, i32, i32, i32),
+    shade_key: [i32; 9],
     dirty: bool,
     shown: bool,
     scale: f32,
@@ -95,6 +97,14 @@ struct Hub {
     passing: bool,
     /// The place changed: travel there instead of jumping.
     glide: bool,
+    /// Attached to the edge like a notch, from 0 to 1.
+    ear: Spring,
+    /// How strongly the colours of the artwork show, and their change from one to the next.
+    tint: Spring,
+    tones: [[Color; 2]; 2],
+    turn: Spring,
+    /// The capsule within its window, which also holds flares and bubbles.
+    body: R,
 }
 
 struct SettingsWin {
@@ -361,6 +371,7 @@ impl App {
                 h24: true,
                 hub: Default::default(),
                 dock: s.dock,
+                tinted: false,
                 acts: Default::default(),
                 notices: Default::default(),
                 update: if update::from_store() || args.iter().any(|a| a == "--test-update") { update::State::Unknown } else { Default::default() },
@@ -403,7 +414,7 @@ impl App {
                 state: HubState::Hidden,
                 key: String::new(),
                 prev: None,
-                shade_key: (0, 0, 0, 0),
+                shade_key: [0; 9],
                 dirty: true,
                 shown: false,
                 scale: 1.0,
@@ -417,6 +428,11 @@ impl App {
                 mid: (0, 0),
                 mid_h: 0,
                 slip: [Spring::new(0.0); 2],
+                ear: Spring::new(0.0),
+                tint: Spring::new(0.0),
+                tones: [[Color::hex(0); 2]; 2],
+                turn: Spring::new(1.0),
+                body: R::default(),
                 glide: false,
             };
             Ok(Self {
@@ -1870,7 +1886,7 @@ impl App {
             WM_MOUSEMOVE => {
                 let first = self.hub.ui.mouse.is_none();
                 self.input(false, h, msg, w, l);
-                if w.0 & MK_LBUTTON.0 as usize != 0 && self.hub.ui.dragged.is_some_and(|d| ["idle", "main", "other", "expanded"].iter().any(|k| d == id(k, 0))) {
+                if w.0 & MK_LBUTTON.0 as usize != 0 && self.hub.ui.dragged.is_some_and(|d| ["idle", "main", "other", "expanded"].iter().any(|k| d == id(k, 0)) || self.m.hub.panel().is_none() && self.hub.ui.node(d).is_some_and(|n| !n.rect.has(self.hub.body.cx(), self.hub.body.cy()) && self.m.s.look == Look::Bubbles)) {
                     self.grab_hub();
                 }
                 if first {
@@ -2089,6 +2105,7 @@ impl App {
     fn grab_hub(&mut self) {
         let (w, h) = (self.hub.w.value.max(20.0), self.hub.h.value.max(16.0));
         let (x, y) = self.hub.ui.press_at;
+        let (x, y) = (x - self.hub.body.x, y - self.hub.body.y);
         // Lying down it turns when its end touches the side; standing it has no such end.
         let reach = |d: f32| if self.m.dock.side() { 90.0 } else { (d + 8.0).clamp(64.0, 180.0) };
         // The top holds on a little, so that a careless move does not tear it off.
@@ -2099,7 +2116,7 @@ impl App {
         if self.hub.state == HubState::Expanded {
             self.m.hub.input(Input::CloseAll);
         }
-        self.hub.drag = Some(Drag { hold: ((x / w).clamp(0.0, 1.0), (y / h).clamp(0.0, 1.0)), reach, dock: self.m.dock, at: POINT::default() });
+        self.hub.drag = Some(Drag { hold: ((x / w).clamp(-1.0, 2.0), (y / h).clamp(-1.0, 2.0)), reach, dock: self.m.dock, at: POINT::default() });
         unsafe {
             if let Ok(c) = LoadCursorW(None, IDC_SIZEALL) {
                 SetCursor(Some(c));
@@ -2323,6 +2340,10 @@ impl App {
         }
         let state = self.m.hub.state();
         self.pass_mouse();
+        let attached = self.m.s.look.notch() && dock != Dock::Free;
+        if (self.hub.ear.target() > 0.5) != attached {
+            self.hub.glide = true;
+        }
         let motion = self.motion();
         let started = Instant::now();
         let dt = self.hub.last.map_or(0.008, |l| (started - l).as_secs_f32());
@@ -2377,11 +2398,32 @@ impl App {
             self.hub.vis.to(vis, if motion.reduced() { 0.0 } else { motion.content() });
         }
 
+        if turned {
+            // The flares belong to the edge it has left.
+            self.hub.ear = Spring::new(0.0);
+        }
+        if self.hub.ear.target() != attached as u8 as f32 {
+            self.hub.ear.to(attached as u8 as f32, motion.content());
+        }
+        let cover = panels::cover(&self.m, state).map(|a| Theme::cover(a.tones()));
+        if let Some((_, tones)) = &cover {
+            if self.hub.tones[1] != *tones {
+                self.hub.tones = [if self.hub.tint.value > 0.01 { self.hub.tones[1] } else { *tones }, *tones];
+                self.hub.turn = Spring::new(0.0);
+                self.hub.turn.to(1.0, motion.content() * 2.0);
+            }
+        }
+        self.m.tinted = cover.is_some();
+        if self.hub.tint.target() != self.m.tinted as u8 as f32 {
+            self.hub.tint.to(self.m.tinted as u8 as f32, motion.content());
+        }
+
         // Sampling and level metering run only while their result is on screen.
         let sample = match state {
             HubState::Panel(WidgetId::System) => Some(self.m.s.refresh_ms),
             // The capsule is on screen all day: a calmer rhythm.
             HubState::Idle | HubState::DoNotDisturb if self.m.glance_tab() == Some(WidgetId::System) => Some(self.m.s.refresh_ms.max(3000)),
+            s if panels::shows_load(&self.m, s) => Some(self.m.s.refresh_ms.max(3000)),
             _ => None,
         };
         if sample != self.sampling {
@@ -2411,7 +2453,7 @@ impl App {
         }
 
         let hub = &mut self.hub;
-        for s in [&mut hub.w, &mut hub.h, &mut hub.vis, &mut hub.fade].into_iter().chain(&mut hub.slip) {
+        for s in [&mut hub.w, &mut hub.h, &mut hub.vis, &mut hub.fade, &mut hub.ear, &mut hub.tint, &mut hub.turn].into_iter().chain(&mut hub.slip) {
             s.step(dt);
         }
         if hub.vis.value <= 0.001 && vis == 0.0 {
@@ -2430,41 +2472,69 @@ impl App {
             self.hub.first = Some(started);
             self.hub.hz = refresh_rate(&mon.name);
         }
+        let gap = if attached { 0 } else { self.m.s.offset_y };
+        // What lies around the capsule at its final size.
+        let goal = r(0.0, 0.0, tw, th);
+        let around = |all: &[(panels::Bubble, R)], q: R| {
+            let far = |f: fn(&R) -> f32| all.iter().map(|b| f(&b.1)).fold(0.0f32, f32::max);
+            (all.iter().map(|b| q.x - b.1.x).fold(0.0f32, f32::max), all.iter().map(|b| q.y - b.1.y).fold(0.0f32, f32::max), (far(R::right) - q.right()).max(0.0), (far(R::bottom) - q.bottom()).max(0.0))
+        };
+        let extra = around(&panels::bubbles(&self.m, state, goal, false), goal);
         let hub = &mut self.hub;
         let k = position::scale(mon.dpi, self.m.s.scale)
             // Never larger than the display, whatever the scale.
-            .min(mon.work.w as f32 / (tw + if dock.side() { self.m.s.offset_y as f32 } else { 0.0 } + 16.0))
-            .min(mon.work.h as f32 / (th + self.m.s.offset_y as f32 + 16.0));
+            .min(mon.work.w as f32 / (tw + extra.0 + extra.2 + if dock.side() { gap as f32 } else { 0.0 } + 16.0))
+            .min(mon.work.h as f32 / (th + extra.1 + extra.3 + gap as f32 + 16.0));
         hub.scale = k;
         let (w, h) = (hub.w.value.max(20.0), hub.h.value.max(16.0));
         let side = dock.side();
-        let spot = position::Spot { dock, ..self.m.s.spot() };
+        let spot = position::Spot { dock, gap, ..self.m.s.spot() };
         // Even along the axis it is centred on, so the middle never wavers.
         let ph = if side { (h * k / 2.0).round() as i32 * 2 } else { (h * k).round() as i32 };
         let pw = (w * k / 2.0).round() as i32 * 2;
-        if hub.surf.w < pw || hub.surf.h < ph {
+        let rad = (w.min(h) / 2.0).min(self.m.s.radius);
+        let ear = hub.ear.value.clamp(0.0, 1.0);
+        // The corners at the edge: from round over square to flared.
+        let flare = if ear > 0.0 { ear * (rad + EAR.min(if side { w } else { h } - rad)) - rad } else { -rad };
+        let e = flare.max(0.0);
+        let free = r(0.0, 0.0, pw as f32 / k, ph as f32 / k);
+        let near = around(&panels::bubbles(&self.m, state, free, spot.rises()), free);
+        let (ew, eh) = if side { (0.0, e) } else { (e, 0.0) };
+        let px = |v: f32| (v * k).ceil() as i32;
+        let (ml, mt, mr, mb) = (px(near.0.max(ew)), px(near.1.max(eh)), px(near.2.max(ew)), px(near.3.max(eh)));
+        let (fw, fh) = (pw + ml + mr, ph + mt + mb);
+        if hub.surf.w < fw || hub.surf.h < fh {
             // Sized for the target, so growing does not reallocate every frame.
-            let (nw, nh) = (pw.max((tw * k) as i32 + 8), ph.max((th * k) as i32 + 8));
+            let (nw, nh) = (fw.max((tw * k) as i32 + ml + mr + 8), fh.max((th * k) as i32 + mt + mb + 8));
             match Surface::new(&self.g, nw, nh) {
                 Ok(s) => hub.surf = s,
                 Err(_) => return false,
             }
-        } else if hub.surf.h > ph * 3 && !hub.h.active() && !hub.w.active() && hub.surf.h > (120.0 * k) as i32 {
+        } else if hub.surf.h > fh * 3 && !hub.h.active() && !hub.w.active() && hub.surf.h > (120.0 * k) as i32 {
             // Back to a small capsule: give the panel's memory back.
-            if let Ok(s) = Surface::new(&self.g, (420.0 * k) as i32, (60.0 * k) as i32) {
+            if let Ok(s) = Surface::new(&self.g, fw.max((420.0 * k) as i32), fh.max((60.0 * k) as i32)) {
                 hub.surf = s;
             }
         }
-        let view = r(0.0, 0.0, pw as f32 / k, ph as f32 / k);
-        let rad = (w.min(h) / 2.0).min(self.m.s.radius);
+        let view = r(ml as f32 / k, mt as f32 / k, free.w, free.h);
+        let whole = r(0.0, 0.0, fw as f32 / k, fh as f32 / k);
+        hub.body = view;
+        let bubbles = panels::bubbles(&self.m, state, view, spot.rises());
         // Content is laid out at its final size, against the edge the hub grows from.
         let seat = |w: f32, h: f32| r(
-            match dock { Dock::Top | Dock::Free => view.cx() - w / 2.0, Dock::Left => 0.0, Dock::Right => view.w - w },
-            if side { view.cy() - h / 2.0 } else if spot.rises() { view.h - h } else { 0.0 },
+            match dock { Dock::Top | Dock::Free => view.cx() - w / 2.0, Dock::Left => view.x, Dock::Right => view.right() - w },
+            if side { view.cy() - h / 2.0 } else if spot.rises() { view.bottom() - h } else { view.y },
             w,
             h,
         );
         let th_ = self.m.th;
+        if let Some((t, _)) = &cover {
+            self.m.th = *t;
+        }
+        let tint = hub.tint.value.clamp(0.0, 1.0);
+        let turn = hub.turn.value.clamp(0.0, 1.0);
+        let tones = [0, 1].map(|i| hub.tones[0][i].mix(hub.tones[1][i], turn));
+        let full = if self.m.tinted { panels::filled(&self.m, state) } else { 0.0 };
         let (lang, fade, prev) = (self.m.lang, hub.fade.value.clamp(0.0, 1.0), hub.prev);
         let m = &mut self.m;
         let st = &mut hub.ui;
@@ -2472,14 +2542,38 @@ impl App {
         let old_size = prev.map(|p| panels::size(m, p, &|s, f| g.measure(s, f)));
         let moving = hub.w.active() || hub.h.active();
         let result = hub.surf.draw(&self.g, k, None, |p| {
-            p.fill(view, rad, th_.background.alpha(if th_.high_contrast { 1.0 } else { m.s.opacity }));
-            p.stroke(view, rad, 1.0, th_.border.fade(1.4));
-            // While the size changes, content can reach the corners.
-            let round = moving && p.push_round(view.inset(1.0), (rad - 1.0).max(0.0));
-            if !round {
-                p.push_clip(view);
+            let plain = ear <= 0.0 && tint <= 0.0;
+            let shape = if plain { None } else { p.outline(view, rad, flare, dock) };
+            // Attached to the edge it is as black as the frame of the screen.
+            let back = if th_.dark && !th_.high_contrast { th_.background.mix(Color::hex(0), ear) } else { th_.background };
+            let back = back.alpha(if th_.high_contrast { 1.0 } else { m.s.opacity });
+            match &shape {
+                Some(g) => {
+                    p.fill_shape(g, back);
+                    if tint > 0.0 {
+                        p.blend_shape(g, view, tones, tint * m.s.opacity);
+                    }
+                    if th_.high_contrast {
+                        p.stroke_shape(g, 2.0, th_.border);
+                    }
+                }
+                None => p.fill(view, rad, back),
             }
-            let mut ui = Ui::begin(p, st, th_, lang, motion, dt, view);
+            if ear <= 0.0 {
+                p.stroke(view, rad, 1.0, th_.border.fade(1.4));
+            }
+            // While the size changes, content can reach the corners.
+            let inner = if moving && plain { p.outline(view.inset(1.0), (rad - 1.0).max(0.0), f32::MIN, dock) } else { shape.clone() };
+            match &inner {
+                Some(g) => p.push_shape(g, whole),
+                None => p.push_clip(view),
+            }
+            if full > 0.0 {
+                let q = if side { r(view.x, view.y, view.w, view.h * full) } else { r(view.x, view.y, view.w * full, view.h) };
+                p.fill(q, 0.0, Color::hex(0xFFFFFF).alpha(0.13 * tint));
+            }
+            let mut ui = Ui::begin(p, st, m.th, lang, motion, dt, view);
+            ui.shape = shape;
             if let (Some(p), Some((w, h)), true) = (prev, old_size, fade < 0.5) {
                 ui.inert = true;
                 ui.p.alpha = 1.0 - fade * 2.0;
@@ -2494,17 +2588,23 @@ impl App {
                 log("ui", format_args!("{state:?} could not be drawn"));
                 m.hub.input(Input::CloseAll);
             }
-            if matches!(state, HubState::Panel(_)) {
-                ui.p.alpha = 1.0;
-                ui.tooltip(view, now());
-            }
-            if round {
+            if inner.is_some() {
                 p.pop_round();
             } else {
                 p.pop_clip();
             }
+            ui.shape = None;
+            ui.p.alpha = 1.0;
+            if !bubbles.is_empty() {
+                ui.clip = whole;
+                panels::draw_bubbles(&mut ui, m, state, &bubbles);
+            }
+            if matches!(state, HubState::Panel(_)) {
+                ui.tooltip(if bubbles.is_empty() { view } else { whole }, now());
+            }
             ui.end()
         });
+        m.th = th_;
         let again = match result {
             Ok(a) => a,
             Err(e) => {
@@ -2526,11 +2626,19 @@ impl App {
             let fit = |v: i32, lo: i32, len: i32, size: i32| v.min(lo + len - size).max(lo);
             at.y = fit(d.at.y - (d.hold.1 * ph as f32) as i32, mon.work.y, mon.work.h, ph);
             // At a side it already clings to the edge and only slides along it.
+            if attached && !side {
+                at.y = mon.work.y;
+            }
             if !side {
                 at.x = fit(d.at.x - (d.hold.0 * pw as f32) as i32, mon.bounds.x, mon.bounds.w, pw);
             }
             following = hub.mid != (at.x + pw / 2, at.y + ph / 2);
         }
+        // Flares and bubbles stay on the screen too.
+        let room = if hub.drag.is_some() { mon.bounds } else { mon.work };
+        let fit = |v: i32, before: i32, len: i32, lo: i32, size: i32| (v - before).min(lo + size - len).max(lo) + before;
+        at.x = fit(at.x, ml, fw, room.x, room.w);
+        at.y = fit(at.y, mt, fh, room.y, room.h);
         let mid = (at.x + pw / 2, at.y + ph / 2);
         if std::mem::take(&mut hub.glide) && hub.shown {
             // Continue from where it is seen now.
@@ -2550,27 +2658,35 @@ impl App {
         at.x += hub.slip[0].value.round() as i32;
         at.y += hub.slip[1].value.round() as i32;
         let alpha = (hub.vis.value.clamp(0.0, 1.0) * 255.0) as u8;
-        push_layer(hub.hwnd, &hub.surf, at.x, at.y, pw, ph, alpha);
-        let strength = if th_.high_contrast { 0.0 } else { self.m.s.shadow * if th_.dark { 0.62 } else { 0.34 } };
+        push_layer(hub.hwnd, &hub.surf, at.x - ml, at.y - mt, fw, fh, alpha);
+        let strength = if th_.high_contrast { 0.0 } else { self.m.s.shadow * if th_.dark { 0.62 } else { 0.34 } * (1.0 - ear) };
         let sm = (SHADOW_MARGIN * k) as i32;
-        let (sw, sh) = (pw + 2 * sm, ph + 2 * sm);
-        let skey = (sw, sh, (rad * k) as i32, (strength * 1000.0) as i32);
+        let (sw, sh) = (fw + 2 * sm, fh + 2 * sm);
+        let skey = [sw, sh, (rad * k) as i32, (strength * 1000.0) as i32, ml, mt, pw, ph, bubbles.len() as i32];
         if hub.shade.w < sw || hub.shade.h < sh {
-            if let Ok(s) = Surface::new(&self.g, sw.max(((tw + 2.0 * SHADOW_MARGIN) * k) as i32 + 8), sh.max(((th + 2.0 * SHADOW_MARGIN) * k) as i32 + 8)) {
+            if let Ok(s) = Surface::new(&self.g, sw.max(((tw + 2.0 * SHADOW_MARGIN) * k) as i32 + ml + mr + 8), sh.max(((th + 2.0 * SHADOW_MARGIN) * k) as i32 + mt + mb + 8)) {
                 hub.shade = s;
-                hub.shade_key = (0, 0, 0, 0);
+                hub.shade_key = [0; 9];
             }
         } else if hub.shade.h > sh * 3 && !hub.h.active() && !hub.w.active() {
             if let Ok(s) = Surface::new(&self.g, sw + 8, sh + 8) {
                 hub.shade = s;
-                hub.shade_key = (0, 0, 0, 0);
+                hub.shade_key = [0; 9];
             }
         }
         if skey != hub.shade_key && hub.shade.w >= sw && hub.shade.h >= sh {
-            shadow(hub.shade.bits, hub.shade.w, sw, sh, sm, rad * k, 4.0 * k, strength);
+            let at = (mt * hub.shade.w + ml) as usize * 4;
+            if fw > pw || fh > ph {
+                unsafe { std::ptr::write_bytes(hub.shade.bits, 0, (hub.shade.w * sh) as usize * 4) };
+            }
+            shadow(unsafe { hub.shade.bits.add(at) }, hub.shade.w, pw + 2 * sm, ph + 2 * sm, sm, rad * k, 4.0 * k, strength);
+            for (_, q) in &bubbles {
+                let c = (q.cx() * k + sm as f32, (q.cy() + 4.0) * k + sm as f32);
+                disc_shadow(hub.shade.bits, hub.shade.w, sw, sh, c, q.w / 2.0 * k, sm, strength);
+            }
             hub.shade_key = skey;
         }
-        push_layer(hub.shadow, &hub.shade, at.x - sm, at.y - sm, sw, sh, alpha);
+        push_layer(hub.shadow, &hub.shade, at.x - ml - sm, at.y - mt - sm, sw, sh, alpha);
         if !hub.shown {
             hub.shown = true;
             unsafe {
@@ -2586,7 +2702,7 @@ impl App {
         }
         let ms = started.elapsed().as_secs_f32() * 1000.0;
         hub.frames = (hub.frames.0 + 1, hub.frames.1 + ms, hub.frames.2.max(ms));
-        again || following || hub.ui.pending() || [hub.w, hub.h, hub.vis, hub.fade, hub.slip[0], hub.slip[1]].iter().any(|s| s.active())
+        again || following || hub.ui.pending() || [hub.w, hub.h, hub.vis, hub.fade, hub.ear, hub.tint, hub.turn, hub.slip[0], hub.slip[1]].iter().any(|s| s.active())
     }
 
     fn draw_settings(&mut self) -> bool {

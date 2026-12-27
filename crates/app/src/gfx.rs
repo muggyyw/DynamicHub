@@ -3,7 +3,7 @@
 //! no driver memory, and the layered window gets exact per-pixel hit testing for free.
 use hub_core::theme::Color;
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, sync::{atomic::{AtomicU64, Ordering}, Arc, OnceLock}};
-use hub_core::arc::svg_arc;
+use hub_core::{arc::svg_arc, position::Dock};
 use windows::{
     core::*,
     Win32::{
@@ -65,6 +65,7 @@ pub struct Image {
     pub h: u32,
     pub px: Vec<u8>,
     accent: OnceLock<Option<Color>>,
+    tones: OnceLock<[Color; 2]>,
 }
 
 pub type Img = Arc<Image>;
@@ -73,7 +74,41 @@ impl Image {
     pub fn new(w: u32, h: u32, px: Vec<u8>) -> Img {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         debug_assert_eq!(px.len(), (w * h * 4) as usize);
-        Arc::new(Self { id: NEXT.fetch_add(1, Ordering::Relaxed), w, h, px, accent: OnceLock::new() })
+        Arc::new(Self { id: NEXT.fetch_add(1, Ordering::Relaxed), w, h, px, accent: OnceLock::new(), tones: OnceLock::new() })
+    }
+
+    /// The two leading colours, as they are; a picture of one colour gives a darker second one.
+    pub fn tones(&self) -> [Color; 2] {
+        *self.tones.get_or_init(|| {
+            // Sorted by hue; the last slot is the plain average, for pictures without colour.
+            const HUES: usize = 12;
+            let mut sum = [[0f32; 4]; HUES + 1];
+            for p in self.px.chunks_exact(4).step_by(7) {
+                let c = [p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0];
+                let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+                let mut add = |slot: usize, w: f32| {
+                    (0..3).for_each(|k| sum[slot][k] += c[k] * w);
+                    sum[slot][3] += w;
+                };
+                add(HUES, 1.0);
+                let d = hi - lo;
+                if d > 0.06 {
+                    let h = if hi == c[0] { (c[1] - c[2]) / d } else if hi == c[1] { 2.0 + (c[2] - c[0]) / d } else { 4.0 + (c[0] - c[1]) / d };
+                    // Coarse on purpose: a slot is thirty degrees wide.
+                    add((h.rem_euclid(6.0) * 2.0) as usize % HUES, d);
+                }
+            }
+            let color = |s: [f32; 4]| {
+                let w = s[3].max(0.001);
+                Color { r: s[0] / w, g: s[1] / w, b: s[2] / w, a: 1.0 }
+            };
+            let best = |ok: &dyn Fn(usize) -> bool| (0..HUES).filter(|i| ok(*i)).max_by(|a, b| sum[*a][3].total_cmp(&sum[*b][3]));
+            let first = best(&|_| true).filter(|i| sum[*i][3] > sum[HUES][3] * 0.02);
+            let a = color(sum[first.unwrap_or(HUES)]);
+            let far = |i: usize, j: usize| i.abs_diff(j).min(HUES - i.abs_diff(j)) >= 2;
+            let second = first.and_then(|f| best(&|i| far(i, f)).filter(|i| sum[*i][3] > sum[f][3] * 0.08));
+            [a, second.map_or(a.mix(Color::hex(0), 0.45), |i| color(sum[i]))]
+        })
     }
 
     /// A calm accent taken from the artwork, or `None` when it is colourless.
@@ -497,14 +532,68 @@ impl Painter<'_> {
     pub fn push_clip(&self, q: R) {
         unsafe { self.s.rt.PushAxisAlignedClip(&rect(q), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
     }
-    /// Clips to a rounded rectangle; false when that is not possible.
-    pub fn push_round(&self, q: R, rad: f32) -> bool {
-        unsafe {
+    /// Outline of the hub: a rounded rectangle, or attached to the edge `dock`. There the corners
+    /// at the edge go from round (`ear` = -radius) over square (0) to flaring out along it.
+    pub fn outline(&self, q: R, rad: f32, ear: f32, dock: Dock) -> Option<ID2D1Geometry> {
+        if ear <= -rad {
             let shape = D2D1_ROUNDED_RECT { rect: rect(q), radiusX: rad, radiusY: rad };
-            let Ok(g) = self.s.rt.GetFactory().and_then(|f| f.CreateRoundedRectangleGeometry(&shape)) else { return false };
+            return unsafe { self.g.d2d.CreateRoundedRectangleGeometry(&shape) }.ok()?.cast().ok();
+        }
+        // Drawn along the edge (u) and away from it (v).
+        let (l, d) = if dock.side() { (q.h, q.w) } else { (q.w, q.h) };
+        let at = |u: f32, v: f32| match dock {
+            Dock::Left => Vector2 { X: q.x + v, Y: q.y + u },
+            Dock::Right => Vector2 { X: q.right() - v, Y: q.y + u },
+            _ => Vector2 { X: q.x + u, Y: q.y + v },
+        };
+        const K: f32 = 0.5523;
+        let (e, a, c) = (ear, ear.abs(), 1.0 - K);
+        (|| -> Result<ID2D1Geometry> {
+            unsafe {
+                let g = self.g.d2d.CreatePathGeometry()?;
+                let s = g.Open()?;
+                let curve = |p: Vector2, q: Vector2, r: Vector2| s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p, point2: q, point3: r });
+                s.BeginFigure(at(-e, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+                s.AddLine(at(l + e, 0.0));
+                curve(at(l + e * c, 0.0), at(l, a * c), at(l, a));
+                s.AddLine(at(l, d - rad));
+                curve(at(l, d - rad * c), at(l - rad * c, d), at(l - rad, d));
+                s.AddLine(at(rad, d));
+                curve(at(rad * c, d), at(0.0, d - rad * c), at(0.0, d - rad));
+                s.AddLine(at(0.0, a));
+                curve(at(0.0, a * c), at(-e * c, 0.0), at(-e, 0.0));
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                s.Close()?;
+                g.cast()
+            }
+        })()
+        .ok()
+    }
+    pub fn fill_shape(&self, g: &ID2D1Geometry, c: Color) {
+        unsafe { self.s.rt.FillGeometry(g, self.brush(c), None) };
+    }
+    pub fn stroke_shape(&self, g: &ID2D1Geometry, width: f32, c: Color) {
+        unsafe { self.s.rt.DrawGeometry(g, self.brush(c), width, None) };
+    }
+    /// Two colours running along the longer side of `q`.
+    pub fn blend_shape(&self, g: &ID2D1Geometry, q: R, c: [Color; 2], alpha: f32) {
+        let stops = [0, 1].map(|i| D2D1_GRADIENT_STOP { position: i as f32, color: col(c[i].alpha(alpha * self.alpha)) });
+        let end = if q.w > q.h { (q.right(), q.y + q.h * 0.4) } else { (q.x + q.w * 0.4, q.bottom()) };
+        let line = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: q.x, Y: q.y }, endPoint: Vector2 { X: end.0, Y: end.1 } };
+        unsafe {
+            let b = self.s.rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .and_then(|s| self.s.rt.CreateLinearGradientBrush(&line, None, &s));
+            if let Ok(b) = b {
+                self.s.rt.FillGeometry(g, &b, None);
+            }
+        }
+    }
+    /// Clips to a shape; undone with `pop_round`.
+    pub fn push_shape(&self, g: &ID2D1Geometry, bounds: R) {
+        unsafe {
             let mut l = D2D1_LAYER_PARAMETERS {
-                contentBounds: rect(q),
-                geometricMask: std::mem::ManuallyDrop::new(g.cast().ok()),
+                contentBounds: rect(bounds),
+                geometricMask: std::mem::ManuallyDrop::new(Some(g.clone())),
                 maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                 maskTransform: windows_numerics::Matrix3x2::identity(),
                 opacity: 1.0,
@@ -514,7 +603,6 @@ impl Painter<'_> {
             self.s.rt.PushLayer(&l, None);
             std::mem::ManuallyDrop::drop(&mut l.geometricMask);
         }
-        true
     }
     pub fn pop_round(&self) {
         unsafe { self.s.rt.PopLayer() };
@@ -634,6 +722,27 @@ impl Painter<'_> {
     }
 }
 
+/// Darkness at the distance `d` from a shape: covered inside it, falling off smoothly outside.
+fn dusk(d: f32, blur: f32, strength: f32) -> u32 {
+    let t = (1.0 - (d + blur * 0.25) / blur).clamp(0.0, 1.0);
+    (t * t * (3.0 - 2.0 * t) * t * strength * 255.0) as u32
+}
+
+/// Adds the shadow of a disc to pixels that hold other shadows already.
+#[allow(clippy::too_many_arguments)]
+pub fn disc_shadow(bits: *mut u8, stride: i32, w: i32, h: i32, (cx, cy): (f32, f32), rad: f32, m: i32, strength: f32) {
+    let blur = m as f32 * 0.95;
+    let px = unsafe { std::slice::from_raw_parts_mut(bits.cast::<u32>(), (stride * h) as usize) };
+    let reach = rad + m as f32;
+    for y in ((cy - reach) as i32).max(0)..((cy + reach) as i32 + 1).min(h) {
+        for x in ((cx - reach) as i32).max(0)..((cx + reach) as i32 + 1).min(w) {
+            let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) - rad;
+            let p = &mut px[(y * stride + x) as usize];
+            *p = (*p).max(dusk(d, blur, strength) << 24);
+        }
+    }
+}
+
 /// Soft shadow of a rounded rectangle, written straight into premultiplied pixels.
 /// `m` is the margin around the shape. Rows between the corners are copied.
 #[allow(clippy::too_many_arguments)]
@@ -642,15 +751,13 @@ pub fn shadow(bits: *mut u8, stride: i32, w: i32, h: i32, m: i32, radius: f32, d
     let (hx, hy) = (fw / 2.0 - m as f32, fh / 2.0 - m as f32);
     let rad = radius.min(hx).min(hy);
     let blur = m as f32 * 0.95;
-    let px = unsafe { std::slice::from_raw_parts_mut(bits.cast::<u32>(), (stride * h) as usize) };
+    let px = unsafe { std::slice::from_raw_parts_mut(bits.cast::<u32>(), (stride * (h - 1) + w) as usize) };
     let row = |y: i32, out: &mut [u32]| {
         let qy = (y as f32 + 0.5 - fh / 2.0 - dy).abs() - hy + rad;
         for x in 0..=(w / 2) {
             let qx = (x as f32 + 0.5 - fw / 2.0).abs() - hx + rad;
             let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad;
-            // Inside the shape the capsule covers it; outside it falls off smoothly.
-            let t = (1.0 - (d + blur * 0.25) / blur).clamp(0.0, 1.0);
-            let a = (t * t * (3.0 - 2.0 * t) * t * strength * 255.0) as u32;
+            let a = dusk(d, blur, strength);
             out[x as usize] = a << 24;
             out[(w - 1 - x) as usize] = a << 24;
         }

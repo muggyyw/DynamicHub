@@ -23,6 +23,7 @@ Görüntüler Windows'ta çalışan uygulamadan alındı.
 - **Medya**: çalan parça, kapağı, denetimleri ve o uygulamanın sesi
 - **Sistem**: işlemci, bellek, ekran kartı, ağ ve disk; istersen kapsülde canlı
 - **Bildirimler**: diğer uygulamaların bildirimleri Windows pencereleri yerine hub'da, değiştirilebilen veya kapatılabilen yumuşak seslerle
+- **Beş görünüm**: klasik, çentik, albüm kapağının renklerinde çentik, baloncuklar, kapak rengi
 - **Oyunda**: tıklamalar hub'ın içinden geçip oyuna gider; gizle, ekranda tut veya yalnızca bildirimler görünsün
 - **Her yerde**: kapsülü ekranın istediğin yerine sürükle; sol ve sağ kenarda dikey durur
 - **Zamanlayıcı, kronometre, odak süresi, takvim ve hatırlatıcılar**
