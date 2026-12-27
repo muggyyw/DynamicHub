@@ -56,13 +56,13 @@ foreach ($look in 'classic', 'notch', 'notch_cover', 'bubbles', 'cover') {
       Assert ($c[0] -lt $b.Width / 2 -and $t[0] -gt $b.Width / 2) 'wrong sides'; Assert (OfHub $t[0] $t[1]) 'bubble missing'
       Assert (-not (OfHub ($t[0] - $t[2] / 2 - 4) $t[1])) 'the gap holds the mouse'
       Click $t[0] $t[1]; Start-Sleep 1; [void](Need (Hub) 'Pause'); Shot '11-bubbles-media'
-      MouseOn (Hub) 'Sound'; Start-Sleep 1; Shot '11-bubbles-sound'; [void](Need (Hub) 'Volume'); CloseHub; Away; Start-Sleep 1
+      MouseOn (Hub) 'Timers'; Start-Sleep 1; Shot '11-bubbles-tab'; [void](Need (Hub) 'Minutes'); CloseHub; Away; Start-Sleep 1
       Click $c[0] $c[1]; Start-Sleep 2; Shot '11-bubbles-system'; [void](Need (Hub) '*GB*' $true); CloseHub; Away
       "processor at $($c[0]), music at $($t[0])"
     }
   }
   Check "Look ${look}: sides, anywhere and back" {
-    $n = $b.Width; $o = @()
+    CloseHub; Away; $n = $b.Width; $o = @()
     foreach ($q in @('left', 2, 0.45), @('right', ($n - 3), 0.45), @('free', ($n * 0.4), 0.5), @('low', ($n * 0.5), 0.85), @('top', ($n / 2), 0.0)) {
       $y = [int]($b.Height * $q[2]); $from = Seen 'Show activity'
       # Held at the capsule, not at the middle of the window with its bubbles.
