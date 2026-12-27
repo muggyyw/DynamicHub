@@ -259,7 +259,9 @@ pub struct Ui<'a> {
     pub dt: f32,
     /// Outgoing content is painted but takes no part in input or accessibility.
     pub inert: bool,
-    clip: R,
+    pub clip: R,
+    /// Outline of the whole hub, where it is more than a rounded rectangle.
+    pub shape: Option<windows::Win32::Graphics::Direct2D::ID2D1Geometry>,
     scroll: Option<Id>,
     clicked: Option<Id>,
     set: Option<(Id, f32)>,
@@ -271,7 +273,7 @@ impl<'a> Ui<'a> {
         st.animating = false;
         st.frame += 1;
         let (clicked, set) = (st.clicked.take(), st.set.take());
-        Self { p, st, th, lang, motion, dt, inert: false, clip: view, scroll: None, clicked, set }
+        Self { p, st, th, lang, motion, dt, inert: false, clip: view, shape: None, scroll: None, clicked, set }
     }
 
     /// Returns whether another frame is needed.
@@ -300,6 +302,13 @@ impl<'a> Ui<'a> {
         s.step(self.dt);
         self.st.animating |= s.active();
         s.value
+    }
+
+    /// From 0 to 1, starting when something is first drawn.
+    pub fn appear(&mut self, id: Id, ms: f32) -> f32 {
+        let f = self.st.frame;
+        self.st.anims.entry((id, 9)).or_insert((Spring::new(0.0), f));
+        self.anim(id, 9, 1.0, ms)
     }
 
     fn screen(&self, q: R) -> R {
@@ -419,7 +428,10 @@ impl<'a> Ui<'a> {
         let (h, d) = self.state(i, true);
         let c = self.clip;
         let rad = radius.min(c.h / 2.0).min(c.w / 2.0);
-        self.p.fill(c, rad, self.th.hover.fade(h + d * 0.8));
+        match &self.shape {
+            Some(g) => self.p.fill_shape(g, self.th.hover.fade(h + d * 0.8)),
+            None => self.p.fill(c, rad, self.th.hover.fade(h + d * 0.8)),
+        }
         self.ring(i, c, rad);
         self.node(i, q, Role::Button, name, "", false, true, None);
         self.took(i, true)

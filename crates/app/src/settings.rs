@@ -272,8 +272,58 @@ fn pct(m: &Model) -> impl Fn(f32) -> String {
     move |v| hub_core::format::percent(v, l)
 }
 
+/// The shapes to choose from, each as a small picture.
+fn looks(g: &mut Rows, m: &mut Model) {
+    let (title, hint) = (g.ui.t("set.look"), g.ui.t("set.look.d"));
+    let q = r(g.x, g.y, g.w, 154.0);
+    g.y += q.h + 6.0;
+    g.n += 1;
+    let th = g.ui.th;
+    g.ui.p.fill(q, 10.0, th.surface);
+    g.ui.p.stroke(q, 10.0, 1.0, th.border);
+    g.ui.label(r(q.x + 16.0, q.y + 8.0, q.w - 32.0, 20.0), title);
+    g.ui.caption(r(q.x + 16.0, q.y + 28.0, q.w - 32.0, 18.0), hint);
+    let step = (q.w - 24.0) / Look::ALL.len() as f32;
+    let dark = hub_core::theme::Color::hex(0x0B0C0E);
+    let light = hub_core::theme::Color::hex(0xF4F5F7);
+    let tones = [0xA94F45, 0x23605F].map(hub_core::theme::Color::hex);
+    for (i, (look, key)) in Look::ALL.into_iter().zip(["look.classic", "look.notch", "look.notch_cover", "look.bubbles", "look.cover"]).enumerate() {
+        let c = r(q.x + 12.0 + i as f32 * step, q.y + 54.0, step, 92.0).inset(4.0);
+        let on = m.s.look == look;
+        let name = g.ui.t(key);
+        if g.ui.hit_role(id("look", i), c, name, 9.0, Role::Tab, on) && !on {
+            m.s.look = look;
+            g.dirty = true;
+        }
+        let s = r(c.x + 5.0, c.y + 5.0, c.w - 10.0, 52.0);
+        g.ui.p.fill(s, 6.0, th.accent.alpha(if th.high_contrast { 0.0 } else { 0.28 }));
+        g.ui.p.stroke(s, 6.0, 1.0, th.border);
+        let w = (s.w * 0.56).min(64.0);
+        let b = if look.notch() { r(s.cx() - w / 2.0, s.y, w, 14.0) } else { r(s.cx() - w / 2.0, s.y + 8.0, w, 16.0) };
+        let (rad, ear) = if look.notch() { (7.0, 6.0) } else { (8.0, -8.0) };
+        if let Some(o) = g.ui.p.outline(b, rad, ear, Dock::Top) {
+            if look.cover() {
+                g.ui.p.blend_shape(&o, b, tones, 1.0);
+            } else {
+                g.ui.p.fill_shape(&o, dark);
+            }
+        }
+        g.ui.p.fill(r(b.x + 8.0, b.cy() - 1.5, w - 16.0, 3.0), 1.5, light.alpha(0.8));
+        if look == Look::Bubbles {
+            for x in [b.x - 14.0, b.right() + 3.0] {
+                g.ui.p.fill(r(x, b.cy() - 5.5, 11.0, 11.0), 5.5, dark);
+            }
+        }
+        if on {
+            g.ui.p.stroke(s.inset(-2.0), 8.0, 2.0, th.accent);
+        }
+        g.ui.p.text(r(c.x, s.bottom() + 5.0, c.w, 20.0), name, Font::Caption, if on { th.text } else { th.text2 }, Al::Center);
+    }
+}
+
 fn appearance(g: &mut Rows, m: &mut Model) {
     let p = pct(m);
+    looks(g, m);
     g.choice("set.theme", &mut m.s.appearance, &[(Appearance::Dark, "theme.dark"), (Appearance::Light, "theme.light"), (Appearance::System, "system")]);
     let mut q = g.row("set.accent", ACCENTS.len() as f32 * 34.0);
     for (i, a) in ACCENTS.iter().enumerate() {
@@ -338,7 +388,7 @@ fn position(g: &mut Rows, m: &mut Model) {
         g.slider("set.dx", &mut f, -half, half, 1.0, px);
         m.s.offset_x = f as i32;
     }
-    if m.s.dock != Dock::Free {
+    if m.s.dock != Dock::Free && !m.s.look.notch() {
         let mut f = m.s.offset_y as f32;
         g.slider("set.dy", &mut f, 0.0, 200.0, 1.0, px);
         m.s.offset_y = f as i32;

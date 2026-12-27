@@ -1,6 +1,6 @@
 //! Content of the capsule in every state, and of each widget panel.
 use crate::{gfx::*, model::*, ui::*, win};
-use hub_core::{clipboard::Content, config::IdleContent, datetime::{Date, DateTime}, format as f, machine::HubState, shelf::Info,
+use hub_core::{clipboard::Content, config::{IdleContent, Look}, datetime::{Date, DateTime}, format as f, machine::HubState, position::Dock, shelf::Info,
     theme::Color, timers::Kind, transfer::{Collision, Op}, widgets::WidgetId};
 
 pub const TABS_H: f32 = 34.0;
@@ -22,20 +22,25 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
         HubState::Hidden | HubState::Suppressed => (60.0, 30.0),
         HubState::Idle | HubState::DoNotDisturb => {
             let base = m.s.idle_width;
-            let extra = if m.acts.is_empty() { 0.0 } else { 30.0 };
+            let bubbles = m.s.look == Look::Bubbles;
+            let tall = if bubbles { BUBBLE } else { 30.0 };
+            let extra = if m.acts.is_empty() || bubbles { 0.0 } else { 30.0 };
             match m.s.idle {
                 IdleContent::LastTab => match m.glance_tab() {
-                    Some(WidgetId::System) => (base.max(206.0) + extra, 30.0),
-                    Some(w) => (base.max(measure(&glance_text(m, w).1, Font::BodyStrong).min(220.0) + 66.0) + extra, 30.0),
-                    None => (base, 30.0),
+                    Some(WidgetId::System) => (base.max(206.0) + extra, tall),
+                    Some(w) => (base.max(measure(&glance_text(m, w).1, Font::BodyStrong).min(220.0) + 66.0) + extra, tall),
+                    None => (base, tall),
                 },
-                IdleContent::Icon => (64.0, 30.0),
-                IdleContent::Time => (base, 30.0),
-                IdleContent::DateTime => (base.max(measure(&idle_text(m), Font::BodyStrong) + 64.0), 30.0),
+                IdleContent::Icon => (64.0, tall),
+                IdleContent::Time => (base, tall),
+                IdleContent::DateTime => (base.max(measure(&idle_text(m), Font::BodyStrong) + 64.0), tall),
             }
         }
-        HubState::Compact => (250.0, 40.0),
-        HubState::Multiple => (286.0, 40.0),
+        HubState::Compact | HubState::Multiple => {
+            let wide = s == HubState::Multiple && m.s.look != Look::Bubbles;
+            // Attached to the edge there is no gap above it to make up for.
+            (if wide { 286.0 } else { 250.0 }, if m.s.look.notch() && m.dock == Dock::Top { 34.0 } else { 40.0 })
+        }
         HubState::Expanded => (350.0, match m.acts.primary().map(|a| a.widget) {
             Some(WidgetId::Media) if m.player_volume().is_some() => 158.0,
             Some(WidgetId::Media) => 124.0,
@@ -46,7 +51,7 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
         HubState::DragDrop => (280.0, 84.0),
         HubState::Panel(w) => (
             408.0,
-            TABS_H + 2.0 * PAD + 4.0
+            if m.s.look == Look::Bubbles { 0.0 } else { TABS_H + 4.0 } + 2.0 * PAD
                 + match w {
                     WidgetId::Quick => 162.0 + 60.0 * (m.s.shortcuts.len() / 5 + 1).min(3) as f32,
                     WidgetId::Media => {
@@ -61,6 +66,193 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
                     _ => 320.0,
                 },
         ),
+    }
+}
+
+// ----- colours of the artwork -----
+
+/// The artwork whose colours the hub wears in this state.
+pub fn cover(m: &Model, s: HubState) -> Option<Img> {
+    if !m.s.look.cover() || m.th.high_contrast {
+        return None;
+    }
+    let shown = match s {
+        HubState::Idle | HubState::DoNotDisturb => m.glance_tab(),
+        HubState::Compact | HubState::Multiple | HubState::Expanded => m.acts.primary().map(|a| a.widget),
+        HubState::Panel(w) => Some(w),
+        _ => None,
+    };
+    m.media.now().filter(|_| shown == Some(WidgetId::Media))?.art.clone()
+}
+
+/// How much of the closed hub the song has filled.
+pub fn filled(m: &Model, s: HubState) -> f32 {
+    if !matches!(s, HubState::Idle | HubState::DoNotDisturb | HubState::Compact | HubState::Multiple) {
+        return 0.0;
+    }
+    m.media.now().filter(|p| p.len >= 1.0).map_or(0.0, |p| (p.position(win::unix()) / p.len) as f32)
+}
+
+// ----- bubbles beside the capsule -----
+
+const BUBBLE: f32 = 40.0;
+const BUBBLE_GAP: f32 = 8.0;
+
+#[derive(Clone, PartialEq)]
+pub enum Bubble {
+    /// Load of the processor.
+    Load,
+    /// An activity, by widget and key.
+    Work(WidgetId, String),
+    Tab(WidgetId),
+    Gear,
+}
+
+/// Bubbles before the capsule (left or above) and after it.
+fn beside(m: &Model, s: HubState) -> (Vec<Bubble>, Vec<Bubble>) {
+    let idle = matches!(s, HubState::Idle | HubState::DoNotDisturb);
+    if m.s.look != Look::Bubbles || !s.visible() || matches!(s, HubState::Panel(_) | HubState::DragDrop) {
+        return Default::default();
+    }
+    let load = m.s.on(WidgetId::System) && !(idle && m.glance_tab() == Some(WidgetId::System));
+    let first = m.acts.primary().filter(|_| idle || s == HubState::Notification);
+    let works = first.into_iter().chain(m.acts.secondary()).take(3).map(|a| Bubble::Work(a.widget, a.key.clone())).collect();
+    (if load { vec![Bubble::Load] } else { vec![] }, works)
+}
+
+/// Whether the load of the processor is on screen in a bubble.
+pub fn shows_load(m: &Model, s: HubState) -> bool {
+    !beside(m, s).0.is_empty()
+}
+
+/// Every bubble with its place around the capsule `q`; `low` when that grows upwards.
+pub fn bubbles(m: &Model, s: HubState, q: R, low: bool) -> Vec<(Bubble, R)> {
+    if let (HubState::Panel(_), Look::Bubbles) = (s, m.s.look) {
+        let all: Vec<Bubble> = m.tabs().into_iter().map(Bubble::Tab).chain([Bubble::Gear]).collect();
+        let n = all.len() as f32;
+        let gap = 6.0;
+        let d = ((q.w - gap * (n - 1.0)) / n).min(BUBBLE);
+        let x = q.cx() - (n * (d + gap) - gap) / 2.0;
+        return all.into_iter().enumerate().map(|(i, b)| (b, r(x + i as f32 * (d + gap), q.bottom() + BUBBLE_GAP, d, d))).collect();
+    }
+    let (before, after) = beside(m, s);
+    let step = BUBBLE + BUBBLE_GAP;
+    let place = |i: f32, end: bool| {
+        let along = |start: f32, len: f32| if end { start + len + BUBBLE_GAP + i * step } else { start - (i + 1.0) * step };
+        if m.dock.side() {
+            r(q.cx() - BUBBLE / 2.0, along(q.y, q.h), BUBBLE, BUBBLE)
+        } else {
+            r(along(q.x, q.w), if low { q.bottom() - BUBBLE } else { q.y }, BUBBLE, BUBBLE)
+        }
+    };
+    let b = before.into_iter().enumerate().map(|(i, b)| (b, place(i as f32, false)));
+    let a = after.into_iter().enumerate().map(|(i, b)| (b, place(i as f32, true)));
+    b.chain(a).collect()
+}
+
+pub fn draw_bubbles(ui: &mut Ui, m: &mut Model, s: HubState, all: &[(Bubble, R)]) {
+    let (th, lang, now) = (ui.th, m.lang, win::unix());
+    for (n, (b, q)) in all.iter().enumerate() {
+        let q = *q;
+        let key = match b {
+            Bubble::Load => 0,
+            Bubble::Gear => 1,
+            Bubble::Tab(w) => 100 + *w as usize,
+            Bubble::Work(w, _) => 200 + *w as usize,
+        };
+        let a = ui.appear(id("bubble", key), ui.motion.expand()).clamp(0.0, 1.1);
+        let c = q.center(q.w * a.min(1.0), q.h * a.min(1.0));
+        ui.p.alpha = a.min(1.0);
+        let on = matches!((b, s), (Bubble::Tab(t), HubState::Panel(w)) if *t == w);
+        let back = if on { th.accent } else { th.background.alpha(if th.high_contrast { 1.0 } else { m.s.opacity }) };
+        ui.p.fill(c, c.w / 2.0, back);
+        ui.p.stroke(c, c.w / 2.0, 1.0, th.border.fade(1.4));
+        let icon = |ui: &Ui, name, col| ui.p.icon(c, name, (q.w * 0.42).min(16.0), col);
+        let ring = |ui: &mut Ui, t: f32, col: Color| {
+            let t = ui.anim(id("bubble", key), 2, t, ui.motion.content());
+            ui.p.ring(c.inset(1.5), 2.5, t, th.text.alpha(0.16), col);
+        };
+        let label = |ui: &Ui, t: &str| ui.p.text(q, t, Font::Caption, th.text, Al::Center);
+        match b {
+            Bubble::Load => {
+                let v = m.sample.as_ref().map(|s| s.cpu);
+                let col = if v.is_some_and(|v| v > 0.9) { th.warning } else { th.accent };
+                ring(ui, v.unwrap_or(0.0), col);
+                let t = v.map_or("–".into(), |v| f::percent(v, lang));
+                label(ui, &t);
+                if ui.hit(id("bubble", key), q, &format!("{} {t}", ui.t("sys.cpu")), q.w / 2.0) {
+                    m.go(Cmd::Open(WidgetId::System));
+                }
+            }
+            Bubble::Work(w, k) => {
+                let mut said = String::new();
+                match w {
+                    WidgetId::Media => match m.media.now() {
+                        Some(p) => {
+                            art(ui, p, c.inset(4.0), 16.0);
+                            said = p.title.clone();
+                        }
+                        None => icon(ui, "music", th.text2),
+                    },
+                    WidgetId::Timers => {
+                        let (t, part, col) = match m.timers.featured(now) {
+                            Some(t) => (f::countdown(t.left(now)), 1.0 - t.progress(now), if t.kind == Kind::Break { th.success } else { th.warning }),
+                            None => (f::clock(m.timers.stopwatch.elapsed(now) / 1000), 0.0, th.accent),
+                        };
+                        ring(ui, part, col);
+                        // Hours do not fit.
+                        if t.len() > 5 { icon(ui, "timer", th.text) } else { label(ui, &t) }
+                        said = t;
+                    }
+                    WidgetId::Transfers => match work(m) {
+                        Some((Some(p), title, _)) => {
+                            ring(ui, p, th.accent);
+                            label(ui, &f::percent(p, lang));
+                            said = title;
+                        }
+                        other => {
+                            icon(ui, "terminal", th.accent);
+                            said = other.map(|o| o.1).unwrap_or_default();
+                        }
+                    },
+                    WidgetId::Battery => {
+                        if let Some(p) = m.battery {
+                            let low = !p.plugged && p.level * 100.0 <= m.s.low_battery as f32;
+                            ring(ui, p.level, if low { th.error } else { th.success });
+                            said = f::percent(p.level, lang);
+                            label(ui, &said);
+                        }
+                    }
+                    WidgetId::Audio if k == "mic" => {
+                        let on = m.audio.input.as_ref().is_some_and(|i| !i.muted);
+                        icon(ui, if on { "mic" } else { "mic-off" }, if on { th.success } else { th.error });
+                    }
+                    WidgetId::Audio if k != "device" => icon(ui, m.audio.output.as_ref().map_or("volume-x", volume_icon), th.text),
+                    w => icon(ui, w.descriptor().icon, th.accent),
+                }
+                let name = format!("{}: {} {said}", ui.t("open_activity"), ui.t(&format!("widget.{}", w.descriptor().key)));
+                if ui.hit(id("bubble", key), q, name.trim_end(), q.w / 2.0) {
+                    m.go(Cmd::Open(*w));
+                }
+            }
+            Bubble::Tab(w) => {
+                icon(ui, w.descriptor().icon, if on { th.on_accent } else { th.text2 });
+                let hit = ui.hit_role(id("tab", n), q, ui.t(&format!("widget.{}", w.descriptor().key)), q.w / 2.0, Role::Tab, on);
+                ui.tip();
+                if hit && !on {
+                    m.go(Cmd::Open(*w));
+                }
+            }
+            Bubble::Gear => {
+                icon(ui, "settings", th.text2);
+                let hit = ui.hit(id("gear", 0), q, ui.t("settings"), q.w / 2.0);
+                ui.tip();
+                if hit {
+                    m.go(Cmd::Settings(None));
+                }
+            }
+        }
+        ui.p.alpha = 1.0;
     }
 }
 
@@ -129,7 +321,7 @@ fn glance(ui: &mut Ui, m: &mut Model, w: WidgetId, mut q: R) {
     let th = ui.th;
     let name = glance_name(m, w);
     ui.hit_all(id("idle", 0), q, &name, m.s.radius);
-    if let Some(a) = m.acts.primary().map(|a| a.widget) {
+    if let Some(a) = m.acts.primary().map(|a| a.widget).filter(|_| m.s.look != Look::Bubbles) {
         let c = q.take_right(32.0).center(24.0, 24.0);
         ui.p.fill(c, 12.0, th.elevated);
         let name = format!("{}: {}", ui.t("open_activity"), ui.t(&format!("widget.{}", a.descriptor().key)));
@@ -226,7 +418,7 @@ pub fn wave_visible(m: &Model, s: HubState) -> bool {
 }
 
 pub fn media_color(ui: &Ui, m: &Model) -> Color {
-    let art = m.media.now().and_then(|s| s.art.as_ref()).filter(|_| m.s.media_accent && !ui.th.high_contrast).and_then(|a| a.accent());
+    let art = m.media.now().and_then(|s| s.art.as_ref()).filter(|_| !m.tinted && m.s.media_accent && !ui.th.high_contrast).and_then(|a| a.accent());
     match art {
         Some(c) if ui.th.dark => c,
         Some(c) => c.mix(Color::hex(0), 0.45),
@@ -284,7 +476,7 @@ fn work(m: &Model) -> Option<(Option<f32>, String, String)> {
 
 fn compact(ui: &mut Ui, m: &mut Model, q: R) {
     let Some(a) = m.acts.primary().cloned() else { return };
-    let others = m.acts.secondary().iter().map(|a| a.widget).collect::<Vec<_>>();
+    let others = if m.s.look == Look::Bubbles { vec![] } else { m.acts.secondary().iter().map(|a| a.widget).collect::<Vec<_>>() };
     let mut full = q;
     if let Some(&o) = others.first() {
         let mut c = full.take_right(38.0);
@@ -309,7 +501,13 @@ fn compact(ui: &mut Ui, m: &mut Model, q: R) {
     match a.widget {
         WidgetId::Media => {
             let Some(s) = m.media.now().cloned() else { return };
-            art(ui, &s, lead, 7.0);
+            if m.tinted && m.s.look == Look::Cover {
+                // The artwork fills the end of the capsule.
+                art(ui, &s, r(full.x, full.y, full.h, full.h), 0.0);
+                b.take_left(full.h - 40.0 + 8.0);
+            } else {
+                art(ui, &s, lead, 7.0);
+            }
             let tail = b.take_right(24.0);
             let c = media_color(ui, m);
             if s.playing && m.s.visualizer {
@@ -424,6 +622,7 @@ impl Bit {
 /// Activity behind the small button at the end.
 fn upright_other(m: &Model, s: HubState) -> Option<WidgetId> {
     match s {
+        _ if m.s.look == Look::Bubbles => None,
         HubState::Compact | HubState::Multiple => m.acts.secondary().first().map(|a| a.widget),
         _ => m.glance_tab().and(m.acts.primary()).map(|a| a.widget),
     }
@@ -602,7 +801,7 @@ fn upright(ui: &mut Ui, m: &mut Model, s: HubState, q: R) {
 fn expanded(ui: &mut Ui, m: &mut Model, q: R) {
     let Some(a) = m.acts.primary().cloned() else { return };
     let (th, lang) = (ui.th, m.lang);
-    if ui.hit(id("expanded", 0), q, ui.t("open_panel"), 24.0) {
+    if ui.hit_all(id("expanded", 0), q, ui.t("open_panel"), m.s.radius) {
         m.go(Cmd::Open(a.widget));
     }
     let b = q.inset(16.0);
@@ -690,7 +889,7 @@ fn notice(ui: &mut Ui, m: &mut Model, q: R) {
     let th = ui.th;
     let name = format!("{} {}", n.source, n.title);
     // A question is answered with its buttons, not by touching it anywhere.
-    if !n.update && ui.hit(id("notice", 0), q, &name, 24.0) {
+    if !n.update && ui.hit_all(id("notice", 0), q, &name, m.s.radius) {
         m.notices.pop_front();
         if let Some(w) = n.open {
             m.go(Cmd::Open(w));
@@ -842,7 +1041,15 @@ fn heading(ui: &mut Ui, q: &mut R, s: &str) -> R {
 
 fn panel(ui: &mut Ui, m: &mut Model, w: WidgetId, q: R) {
     let mut b = q.inset(PAD);
-    let mut bar = b.take_top(TABS_H);
+    // With bubbles the tabs hang below the panel.
+    if m.s.look != Look::Bubbles {
+        tab_bar(ui, m, w, b.take_top(TABS_H));
+        b.take_top(4.0);
+    }
+    page(ui, m, w, b);
+}
+
+fn tab_bar(ui: &mut Ui, m: &mut Model, w: WidgetId, mut bar: R) {
     bar.h -= 6.0;
     let gear = bar.take_right(30.0);
     if ui.icon_button_with(id("gear", 0), gear.center(28.0, 28.0), "settings", ui.t("settings"), 15.0, ui.th.text2, true) {
@@ -867,7 +1074,9 @@ fn panel(ui: &mut Ui, m: &mut Model, w: WidgetId, q: R) {
         let col = if on && ui.th.high_contrast { ui.th.on_accent } else if on { ui.th.text } else { ui.th.muted };
         ui.p.icon(c, d.icon, 15.5, col);
     }
-    b.take_top(4.0);
+}
+
+fn page(ui: &mut Ui, m: &mut Model, w: WidgetId, b: R) {
     match w {
         WidgetId::Quick => quick(ui, m, b),
         WidgetId::Media => media(ui, m, b),
@@ -1802,7 +2011,13 @@ pub fn tick(m: &Model, s: HubState) -> Option<u64> {
         HubState::Panel(w) => Some(w),
         _ => None,
     };
-    match shown {
+    // The song fills the capsule, a pixel at a time.
+    if m.tinted && !matches!(s, HubState::Expanded | HubState::Panel(_)) {
+        let p = m.media.now().filter(|p| p.playing && p.len >= 1.0)?;
+        return second((p.len * 1000.0 / 250.0).max(1000.0) as u64);
+    }
+    let beside = beside(m, s).1.iter().any(|b| matches!(b, Bubble::Work(WidgetId::Timers, _)));
+    match shown.filter(|_| !beside).or(beside.then_some(WidgetId::Timers)) {
         Some(WidgetId::Timers) => {
             let t = m.timers.list.iter().filter(|t| t.running()).map(|t| t.left(now) % 1000 + 1).min();
             let w = m.timers.stopwatch.running().then(|| 1000 - m.timers.stopwatch.elapsed(now) % 1000);

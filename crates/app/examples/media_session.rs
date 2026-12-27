@@ -1,5 +1,6 @@
 //! Test helper: registers a real Windows media session (no sound needed) and
 //! reacts to play and pause, so the media widget can be verified end to end.
+//! With a picture as argument it plays a longer piece with that artwork, half way through.
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
     use windows::{
@@ -28,9 +29,26 @@ fn main() -> windows::core::Result<()> {
         d.SetType(MediaPlaybackType::Music)?;
         d.MusicProperties()?.SetTitle(h!("Verification tone"))?;
         d.MusicProperties()?.SetArtist(h!("Test session"))?;
+        let art = std::env::args().nth(1).and_then(|p| std::fs::read(p).ok());
+        if let Some(px) = &art {
+            use windows::Storage::Streams::*;
+            let s = InMemoryRandomAccessStream::new()?;
+            let w = DataWriter::CreateDataWriter(&s)?;
+            w.WriteBytes(px)?;
+            w.StoreAsync()?.join()?;
+            w.DetachStream()?;
+            s.Seek(0)?;
+            d.SetThumbnail(&RandomAccessStreamReference::CreateFromStream(&s)?)?;
+            let t = SystemMediaTransportControlsTimelineProperties::new()?;
+            let secs = |s: i64| windows::Foundation::TimeSpan { Duration: s * 10_000_000 };
+            t.SetEndTime(secs(900))?;
+            t.SetMaxSeekTime(secs(900))?;
+            t.SetPosition(secs(400))?;
+            c.UpdateTimelineProperties(&t)?;
+        }
         d.Update()?;
         c.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
-        SetTimer(Some(h), 1, 60_000, None);
+        SetTimer(Some(h), 1, if art.is_some() { 420_000 } else { 60_000 }, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() && m.message != WM_TIMER {
             DispatchMessageW(&m);

@@ -330,6 +330,8 @@ pub struct Model {
     pub hub: HubMachine,
     /// The edge the hub is at right now, which differs from the setting during a drag.
     pub dock: Dock,
+    /// The hub wears the colours of the artwork in this frame.
+    pub tinted: bool,
     pub acts: ActivityManager,
     pub notices: VecDeque<Notice>,
     pub update: crate::update::State,

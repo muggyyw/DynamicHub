@@ -23,6 +23,7 @@ Screenshots are taken from the program running on Windows.
 - **Media**: what is playing, with cover, controls and the volume of that app
 - **System**: processor, memory, graphics, network and disk, live in the capsule if you like
 - **Notifications**: other apps' notifications in the hub instead of the Windows banners, with soft sounds you can change or turn off
+- **Five looks**: classic, notch, notch in the colours of the album artwork, bubbles, artwork colours
 - **In games**: clicks go through the hub to the game; hide it, keep it on screen, or let only notifications appear
 - **Anywhere**: drag the capsule to any place on the screen; at the left and right edge it stands upright
 - **Timers, stopwatch, focus sessions, calendar and reminders**
