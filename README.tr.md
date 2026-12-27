@@ -23,8 +23,8 @@ Görüntüler Windows'ta çalışan uygulamadan alındı.
 - **Medya**: çalan parça, kapağı, denetimleri ve o uygulamanın sesi
 - **Sistem**: işlemci, bellek, ekran kartı, ağ ve disk; istersen kapsülde canlı
 - **Bildirimler**: diğer uygulamaların bildirimleri Windows pencereleri yerine hub'da, değiştirilebilen veya kapatılabilen yumuşak seslerle
-- **Oyunda**: bildirimler oyunun üstünde kısa süre görünür, sonra hub yeniden gizlenir
-- **Discord**: mikrofon, ses, ekran paylaşma, ses paneli ve ses kanalındakiler; [kısa bir kurulumdan](docs/DISCORD.md#discord-kurulumu) sonra
+- **Oyunda**: tıklamalar hub'ın içinden geçip oyuna gider; gizle, ekranda tut veya yalnızca bildirimler görünsün
+- **Her yerde**: kapsülü ekranın istediğin yerine sürükle; sol ve sağ kenarda dikey durur
 - **Zamanlayıcı, kronometre, odak süresi, takvim ve hatırlatıcılar**
 - **Dosya rafı**: dosyaları bırak, başka yere sürükle, ilerlemesini görerek kopyala veya taşı
 - **Pano geçmişi**: şifreli, sen açana kadar kapalı

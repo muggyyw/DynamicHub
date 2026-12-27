@@ -7,7 +7,6 @@ pub mod brand;
 pub mod clipboard;
 pub mod config;
 pub mod datetime;
-pub mod discord;
 pub mod format;
 pub mod hotkey;
 pub mod i18n;

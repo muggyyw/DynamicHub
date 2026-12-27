@@ -23,8 +23,8 @@ Screenshots are taken from the program running on Windows.
 - **Media**: what is playing, with cover, controls and the volume of that app
 - **System**: processor, memory, graphics, network and disk, live in the capsule if you like
 - **Notifications**: other apps' notifications in the hub instead of the Windows banners, with soft sounds you can change or turn off
-- **In games**: notifications appear over the game for a moment, then the hub hides again
-- **Discord**: microphone, sound, screen sharing, soundboard and who is in your voice channel, after a [short set-up](docs/DISCORD.md)
+- **In games**: clicks go through the hub to the game; hide it, keep it on screen, or let only notifications appear
+- **Anywhere**: drag the capsule to any place on the screen; at the left and right edge it stands upright
 - **Timers, stopwatch, focus sessions, calendar and reminders**
 - **File shelf**: drop files, take them out elsewhere, copy or move them with progress
 - **Clipboard history**: encrypted, off until you turn it on

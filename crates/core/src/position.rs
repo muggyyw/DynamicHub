@@ -9,6 +9,13 @@ pub struct Rect {
     pub h: i32,
 }
 
+impl Spot {
+    /// The bottom edge stays in place and the hub grows upwards.
+    pub fn rises(&self) -> bool {
+        self.dock == Dock::Free && self.along >= 0.5
+    }
+}
+
 impl Rect {
     pub fn contains(&self, x: i32, y: i32) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
@@ -43,12 +50,14 @@ pub enum Dock {
     Top,
     Left,
     Right,
+    /// Anywhere on the screen.
+    Free,
 }
 
 impl Dock {
     /// At a side the capsule stands upright.
     pub fn side(self) -> bool {
-        self != Self::Top
+        matches!(self, Self::Left | Self::Right)
     }
 }
 
@@ -59,7 +68,8 @@ pub struct Spot {
     /// Along the top edge.
     pub align: Align,
     pub dx: i32,
-    /// Along a side: the hub's middle, as a share of the height.
+    /// Along a side: the hub's middle, as a share of the height. Anywhere else on the screen:
+    /// its top edge in the upper half, its bottom edge in the lower, so it grows towards the middle.
     pub along: f32,
     /// Distance from the edge.
     pub gap: i32,
@@ -100,6 +110,10 @@ pub fn place(m: &Monitor, w: i32, h: i32, s: &Spot) -> Rect {
     let (x, y) = match (s.dock, s.align) {
         (Dock::Left, _) => (wa.x + gap, upright),
         (Dock::Right, _) => (wa.x + wa.w - w - gap, upright),
+        (Dock::Free, _) => {
+            let at = wa.y + (wa.h as f32 * s.along).round() as i32;
+            (wa.x + (wa.w - w) / 2 + dx, if s.rises() { at - h } else { at })
+        }
         (_, Align::Left) => (wa.x + dx, wa.y + gap),
         (_, Align::Center) => (wa.x + (wa.w - w) / 2 + dx, wa.y + gap),
         (_, Align::Right) => (wa.x + wa.w - w - dx, wa.y + gap),
@@ -107,20 +121,21 @@ pub fn place(m: &Monitor, w: i32, h: i32, s: &Spot) -> Rect {
     Rect { x: x.min(wa.x + wa.w - w).max(wa.x), y: y.min(wa.y + wa.h - h).max(wa.y), w, h }
 }
 
-/// The edge a dragged hub belongs to: a side within reach of the pointer, else the top.
-/// `reach` is how close, in physical pixels, the pointer has to come to the left and right.
-pub fn edge(m: &Monitor, x: i32, reach: (i32, i32)) -> Dock {
+/// The edge a dragged hub belongs to: a side or the top within reach of the pointer, else none.
+/// `reach` is how close, in physical pixels, the pointer has to come to the left, right and top.
+pub fn edge(m: &Monitor, (x, y): (i32, i32), reach: (i32, i32, i32)) -> Dock {
     let (l, r) = (x - m.bounds.x, m.bounds.x + m.bounds.w - 1 - x);
     match (l <= reach.0, r <= reach.1) {
         (true, true) => if l <= r { Dock::Left } else { Dock::Right },
         (true, _) => Dock::Left,
         (_, true) => Dock::Right,
-        _ => Dock::Top,
+        _ if y - m.work.y <= reach.2 => Dock::Top,
+        _ => Dock::Free,
     }
 }
 
-/// Where a hub comes to rest when it is let go with its middle at `(cx, cy)`.
-pub fn drop_at(m: &Monitor, dock: Dock, (cx, cy): (i32, i32), old: &Spot) -> Spot {
+/// Where a hub of height `h` comes to rest when it is let go with its middle at `(cx, cy)`.
+pub fn drop_at(m: &Monitor, dock: Dock, (cx, cy): (i32, i32), h: i32, old: &Spot) -> Spot {
     let wa = m.work;
     if dock.side() {
         let along = ((cy - wa.y) as f32 / wa.h.max(1) as f32).clamp(0.0, 1.0);
@@ -128,7 +143,14 @@ pub fn drop_at(m: &Monitor, dock: Dock, (cx, cy): (i32, i32), old: &Spot) -> Spo
     }
     let dx = ((cx - wa.x - wa.w / 2) as f32 / (m.dpi as f32 / 96.0)).round() as i32;
     // The exact middle is what people mean when they come close to it.
-    Spot { dock, align: Align::Center, dx: if dx.abs() <= 16 { 0 } else { dx }, ..*old }
+    let dx = if dx.abs() <= 16 { 0 } else { dx };
+    let share = |y: i32| (y - wa.y) as f32 / wa.h.max(1) as f32;
+    let along = match dock {
+        Dock::Free if share(cy) < 0.5 => share(cy - h / 2).clamp(0.0, 0.499),
+        Dock::Free => share(cy + h / 2).clamp(0.5, 1.0),
+        _ => old.along,
+    };
+    Spot { dock, align: Align::Center, dx, along, ..*old }
 }
 
 /// True when a window covers the whole monitor, taskbar included.
@@ -164,26 +186,46 @@ mod tests {
     #[test]
     fn dragging_picks_the_edge_in_reach() {
         let m = &mons()[1];
-        assert_eq!(edge(m, -2560, (90, 60)), Dock::Left);
-        assert_eq!(edge(m, -2470, (90, 60)), Dock::Left);
-        assert_eq!(edge(m, -2469, (90, 60)), Dock::Top);
-        assert_eq!(edge(m, -1, (90, 60)), Dock::Right);
-        assert_eq!(edge(m, -62, (90, 60)), Dock::Top);
-        assert_eq!(edge(m, -10, (5000, 5000)), Dock::Right, "the nearer one");
+        let at = |x, y| edge(m, (x, y), (90, 60, 50));
+        assert_eq!(at(-2560, 500), Dock::Left);
+        assert_eq!(at(-2470, 500), Dock::Left);
+        assert_eq!(at(-2469, 500), Dock::Free);
+        assert_eq!(at(-1, 500), Dock::Right);
+        assert_eq!(at(-62, 500), Dock::Free);
+        assert_eq!(at(-1000, -90), Dock::Top);
+        assert_eq!(at(-1000, -89), Dock::Free);
+        assert_eq!(edge(m, (-10, 500), (5000, 5000, 0)), Dock::Right, "the nearer one");
     }
 
     #[test]
     fn a_dropped_hub_stays_where_it_was_let_go() {
         for m in &mons() {
             let cx = m.work.x + m.work.w / 4;
-            let s = drop_at(m, Dock::Top, (cx, 700), &TOP);
+            let s = drop_at(m, Dock::Top, (cx, 700), 30, &TOP);
             let r = place(m, 150, 30, &s);
             assert!((r.x + r.w / 2 - cx).abs() <= 1 && s.gap == TOP.gap);
             let cy = m.work.y + m.work.h / 3;
-            let s = drop_at(m, Dock::Right, (0, cy), &TOP);
+            let s = drop_at(m, Dock::Right, (0, cy), 150, &TOP);
             let r = place(m, 40, 150, &s);
             assert!((r.y + r.h / 2 - cy).abs() <= 1);
-            assert_eq!(drop_at(m, Dock::Top, (m.work.x + m.work.w / 2 + 9, 0), &TOP).dx, 0);
+            assert_eq!(drop_at(m, Dock::Top, (m.work.x + m.work.w / 2 + 9, 0), 30, &TOP).dx, 0);
+        }
+    }
+
+    #[test]
+    fn anywhere_on_the_screen_it_grows_towards_the_middle() {
+        for m in &mons() {
+            for (part, rises) in [(0.2, false), (0.45, false), (0.6, true), (0.9, true)] {
+                let (cx, cy) = (m.work.x + m.work.w / 3, m.work.y + (m.work.h as f32 * part) as i32);
+                let s = drop_at(m, Dock::Free, (cx, cy), 30, &TOP);
+                let (a, b) = (place(m, 150, 30, &s), place(m, 420, 300, &s));
+                assert!((a.x + 75 - cx).abs() <= 1 && (a.y + 15 - cy).abs() <= 1, "{a:?} for {cx},{cy}");
+                assert_eq!(s.rises(), rises);
+                if rises { assert_eq!(a.y + a.h, b.y + b.h) } else { assert_eq!(a.y, b.y) }
+            }
+            let low = drop_at(m, Dock::Free, (m.work.x, m.work.y + m.work.h + 500), 30, &TOP);
+            let r = place(m, 420, 300, &low);
+            assert!(r.x == m.work.x && r.y + r.h == m.work.y + m.work.h, "stays on the screen");
         }
     }
 

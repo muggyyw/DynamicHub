@@ -17,8 +17,8 @@
 | Downloads | Only those started in the hub. Browser downloads are not visible |
 | Calendar | Local reminders only; no account is connected |
 | Fullscreen | The hub hides, and by default appears only for notifications. A game that takes the display for itself (exclusive fullscreen) may still cover it; the sound plays all the same. Nothing appears during presentations. A fullscreen window on another display does not hide it |
+| Clicks through the hub in games | A game is recognised when it covers the screen, keeps the pointer inside its window, or is on the Game Bar's list. For any other game choose *Always* under *Settings → Position*. While clicks go through, the hub opens with the keyboard shortcut or the notification area icon, and files cannot be dropped on it |
 | Volume of the player | Sets the program's volume in Windows. The slider inside the program, such as Spotify's, is separate and does not move; both apply together |
-| Discord | Needs an application of the user's own, because Discord opens this interface to the public only after a review. Screen sharing and the soundboard are not in Discord's official documentation and can stop working. Changes made from the hub end when it closes, as Discord undoes them |
 | Elevated programs in front | Windows does not deliver some input from the hub to them; opening the hub still works |
 | Architecture | Built and tested for x64 only |
 | Plug-ins | The interface is designed (see WIDGETS.md), not implemented |
@@ -28,6 +28,5 @@
 The test machine is a virtual Windows Server 2025 with one display and no sound device. These
 are implemented but have not been seen working there: volume, microphone and per-app sound,
 the level animation, Bluetooth and device changes, battery, brightness, several monitors and
-mixed scaling, sleep and resume. Discord was played by a test program, and a fullscreen window stood
-in for a game. Media controls were verified with a test session, not with
+mixed scaling, sleep and resume. A fullscreen window stood in for a game. Media controls were verified with a test session, not with
 Spotify or a browser. Windows 10 and Windows 11 desktop editions were not tested.

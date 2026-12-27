@@ -2,7 +2,7 @@
 //! ever talk to this through `Event`s, which keeps them independent of each other.
 use crate::gfx::Img;
 use hub_core::{
-    activity::ActivityManager, clipboard::History, config::Settings, datetime::Date, discord::{Clip, Person, Voice}, mixer::{self, Owner}, i18n::Lang, machine::HubMachine, position::Dock,
+    activity::ActivityManager, clipboard::History, config::Settings, datetime::Date, mixer::{self, Owner}, i18n::Lang, machine::HubMachine, position::Dock,
     reminders::Reminders, shelf::Shelf, theme::Theme, timers::Timers,
     transfer::{Collision, Job, Outcome, Plan, Progress, Rate}, widgets::WidgetId,
 };
@@ -119,21 +119,6 @@ pub struct AppEntry {
     pub name: String,
 }
 
-/// Where things stand with Discord.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Link {
-    /// Switched off or not set up.
-    #[default]
-    Off,
-    /// Discord is not running.
-    Absent,
-    /// Permission is missing; the key of a text says why, if there is a reason.
-    Ready(&'static str),
-    /// Discord is asking the user.
-    Asking,
-    On(Voice),
-}
-
 /// Something the hub itself announces for a moment.
 #[derive(Clone, Debug)]
 pub struct Notice {
@@ -226,11 +211,6 @@ pub enum Event {
     TaskEnded(u32, Option<u32>),
     LaunchFailed(String),
     Update(crate::update::Answer),
-    Discord(Link),
-    /// Title and text of a message.
-    DiscordMessage(String, String),
-    /// Discord did not do what a button asked for.
-    DiscordRefused,
     /// What became of the files on the shelf.
     Shelf(Vec<(String, hub_core::shelf::Info)>),
 }
@@ -262,15 +242,6 @@ pub enum AudioCmd {
     AppVolume(String, f32),
     AppMute(String, bool),
 }
-pub enum DiscordCmd {
-    Connect,
-    Forget,
-    Mute(bool),
-    Deafen(bool),
-    Share,
-    Leave,
-    Play(Clip),
-}
 pub enum DlCmd {
     Add(String),
     Pause(String),
@@ -282,7 +253,6 @@ pub enum DlCmd {
 pub enum Cmd {
     Media(MediaCmd),
     Audio(AudioCmd),
-    Discord(DiscordCmd),
     Brightness(u8),
     Scheme(u128),
     Open(WidgetId),
@@ -344,9 +314,6 @@ pub struct Forms {
     pub exclude: String,
     pub link_name: String,
     pub link: String,
-    pub discord: String,
-    /// The panel shows sounds instead of people.
-    pub sounds: bool,
     pub month: i32,
     pub day: Option<Date>,
     /// Hotkey field waiting for a key combination.
@@ -369,7 +336,6 @@ pub struct Model {
     pub media: Media,
     pub peaks: VecDeque<f32>,
     pub audio: Audio,
-    pub discord: Link,
     pub battery: Option<Battery>,
     pub power: Power,
     pub sample: Option<Sample>,
@@ -401,19 +367,6 @@ impl Model {
     }
     pub fn go(&mut self, c: Cmd) {
         self.cmds.push(c);
-    }
-    pub fn voice(&self) -> Option<&Voice> {
-        match &self.discord {
-            Link::On(v) => Some(v),
-            _ => None,
-        }
-    }
-    /// Picture of someone in the voice channel, requested on first use.
-    pub fn face(&mut self, p: &Person) -> Option<Img> {
-        if p.avatar.is_empty() || !self.s.discord_avatars {
-            return None;
-        }
-        self.icon(&format!("dc:{}", p.avatar))
     }
     /// The volume of the program whose media is shown. A program can have several
     /// controls; they are moved together.

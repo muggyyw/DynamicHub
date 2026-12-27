@@ -47,6 +47,17 @@ pub enum Fullscreen {
     Show,
 }
 
+/// When the mouse goes through the hub to the program below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Through {
+    /// While a game or a fullscreen program is in front.
+    #[default]
+    Games,
+    Always,
+    Never,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeFormat {
@@ -105,6 +116,7 @@ pub struct Settings {
     pub offset_x: i32,
     pub offset_y: i32,
     pub fullscreen: Fullscreen,
+    pub through: Through,
     // Activities
     pub widgets: Vec<WidgetPref>,
     pub expire_secs: u32,
@@ -121,12 +133,6 @@ pub struct Settings {
     /// Hold Windows' own banners back while the hub shows notifications.
     pub only_hub: bool,
     pub visualizer: bool,
-    /// The user's own application at Discord, through which its local interface is used.
-    pub discord_app: String,
-    /// Show the messages Discord notifies about, also when Windows does not.
-    pub discord_notify: bool,
-    /// Fetch the pictures of the people in the voice channel from Discord.
-    pub discord_avatars: bool,
     // Interaction
     pub click: ClickAction,
     pub hover_expand: bool,
@@ -185,6 +191,7 @@ impl Default for Settings {
             offset_x: 0,
             offset_y: 8,
             fullscreen: Fullscreen::Notify,
+            through: Through::Games,
             widgets: widgets::default_prefs(),
             expire_secs: 4,
             auto_expand: false,
@@ -198,9 +205,6 @@ impl Default for Settings {
             sound_volume: 0.5,
             only_hub: true,
             visualizer: true,
-            discord_app: String::new(),
-            discord_notify: true,
-            discord_avatars: true,
             click: ClickAction::Expand,
             hover_expand: false,
             hover_delay: 350,
@@ -232,6 +236,10 @@ impl Settings {
         migrate(&mut v)?;
         let defaults = serde_json::to_value(Self::default()).ok()?;
         let obj = v.as_object_mut()?;
+        // A widget that no longer exists must not cost the user the order of the others.
+        if let Some(w) = obj.get_mut("widgets").and_then(Value::as_array_mut) {
+            w.retain(|w| serde_json::from_value::<WidgetPref>(w.clone()).is_ok());
+        }
         // One invalid field must not cost the user every other setting.
         for (k, d) in defaults.as_object()? {
             let Some(cur) = obj.get(k) else { continue };
@@ -283,9 +291,6 @@ impl Settings {
         self.refresh_ms = self.refresh_ms.clamp(500, 10_000);
         self.focus_minutes = self.focus_minutes.clamp(1, 180);
         self.break_minutes = self.break_minutes.clamp(1, 60);
-        if !crate::discord::valid_id(&self.discord_app) {
-            self.discord_app.clear();
-        }
         self.shortcuts.truncate(50);
         self.favorites.truncate(100);
         for (h, def) in [
@@ -362,6 +367,20 @@ mod tests {
         assert_eq!(idle(r#"{"schema":2,"idle":"time"}"#), IdleContent::LastTab);
         assert_eq!(idle(r#"{"schema":2,"idle":"icon"}"#), IdleContent::Icon);
         assert_eq!(idle(r#"{"schema":3,"idle":"time"}"#), IdleContent::Time);
+    }
+
+    #[test]
+    fn a_removed_widget_leaves_the_others_alone() {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        let w = v["widgets"].as_array_mut().unwrap();
+        w.reverse();
+        w[0]["enabled"] = true.into();
+        let first = w[0]["id"].clone();
+        w.insert(1, serde_json::json!({ "id": "discord", "enabled": true, "priority": 45, "in_hub": true }));
+        v["discord_app"] = "123456789012345678".into();
+        let s = Settings::from_json(v.to_string().as_bytes()).unwrap();
+        assert_eq!(serde_json::to_value(s.widgets[0].id).unwrap(), first);
+        assert!(s.widgets[0].enabled && s.widgets.len() == widgets::WIDGETS.len());
     }
 
     #[test]

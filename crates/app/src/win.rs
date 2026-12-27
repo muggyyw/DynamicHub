@@ -1,6 +1,6 @@
 //! Small Windows helpers shared by every integration.
 use hub_core::brand;
-use std::{fs, io::Write, path::PathBuf, sync::{atomic::{AtomicBool, AtomicIsize, Ordering}, mpsc::{sync_channel, Receiver, SyncSender}, OnceLock}, time::{Instant, SystemTime, UNIX_EPOCH}};
+use std::{fs, io::Write, path::PathBuf, sync::{atomic::{AtomicBool, AtomicIsize, Ordering}, mpsc::{sync_channel, Receiver, SyncSender}, Mutex, OnceLock}, time::{Instant, SystemTime, UNIX_EPOCH}};
 use windows::{
     core::*,
     Win32::{Foundation::*, Globalization::*, Graphics::Gdi::*, System::{Com::*, LibraryLoader::*, Registry::*, SystemInformation::*}, UI::{Shell::*, WindowsAndMessaging::*}},
@@ -373,5 +373,54 @@ impl Patience {
             }
         }
         true
+    }
+}
+
+/// Whether Windows knows this program as a game; the Game Bar keeps the list.
+fn known_game(path: &str) -> bool {
+    let root = w!(r"System\GameConfigStore\Children");
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, root, None, KEY_READ, &mut k).is_err() {
+            return false;
+        }
+        let mut found = false;
+        for i in 0..2000 {
+            let (mut n, mut len) = ([0u16; 128], 128u32);
+            if RegEnumKeyExW(k, i, Some(PWSTR(n.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
+                break;
+            }
+            let (mut b, mut size) = ([0u16; 1024], 2048u32);
+            if RegGetValueW(k, PCWSTR(n.as_ptr()), w!("MatchedExeFullPath"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut size)).is_ok() && from_wide(&b).eq_ignore_ascii_case(path) {
+                found = true;
+                break;
+            }
+        }
+        let _ = RegCloseKey(k);
+        found
+    }
+}
+
+/// Whether the window belongs to a game. The last answer is kept: it is asked for at every move.
+pub fn is_game(h: HWND) -> bool {
+    static LAST: Mutex<(u32, bool)> = Mutex::new((0, false));
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    if pid == 0 {
+        return false;
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.0 != pid {
+        *last = (pid, crate::shell::process_path(pid).is_some_and(|p| known_game(&p.to_string_lossy())));
+    }
+    last.1
+}
+
+/// Games keep the pointer inside their window; ordinary programs hardly ever do.
+pub fn pointer_confined() -> bool {
+    let mut q = RECT::default();
+    unsafe {
+        GetClipCursor(&mut q).is_ok()
+            && (q.right - q.left < GetSystemMetrics(SM_CXVIRTUALSCREEN) || q.bottom - q.top < GetSystemMetrics(SM_CYVIRTUALSCREEN))
     }
 }

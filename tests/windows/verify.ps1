@@ -247,6 +247,9 @@ Check 'Download through the Windows transfer service' {
   $f = Until { Get-ChildItem "$env:USERPROFILE\Downloads" -Filter 'LICENSE*' -ErrorAction SilentlyContinue } 30000; Start-Sleep -Milliseconds 500; Shot '32-download'
   Assert $f 'file did not arrive'; "$($f[0].Name), $($f[0].Length) bytes"; Remove-Item $f.FullName
 }
+# A download that hangs would stay in the capsule and change what a click opens in every later check.
+$left = @(Get-BitsTransfer -ErrorAction SilentlyContinue | Where-Object { $_.FileList.RemoteName -like '*lucide*LICENSE' })
+if ($left) { Note "| measured | Hanging download, removed | $(($left | ForEach-Object { "$($_.JobState) $($_.ErrorDescription)" }) -join '; ') |"; $left | Remove-BitsTransfer; Quit; Launch }
 CloseHub
 
 # ---------------------------------------------------------------- clipboard
@@ -332,7 +335,7 @@ Check 'Sound settings' {
 }
 Check 'Every settings page opens' {
   if ((SettingsWindow) -eq [IntPtr]::Zero) { Start-Process $exe '--settings'; Start-Sleep 1 }
-  $k = 40; foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Discord', 'Interaction', 'Privacy', 'Advanced', 'About') { Press (SettingsWindow) $p; Start-Sleep -Milliseconds 300; Shot "$k-settings-$($p.ToLower())"; $k++ }
+  $k = 40; foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Interaction', 'Privacy', 'Advanced', 'About') { Press (SettingsWindow) $p; Start-Sleep -Milliseconds 300; Shot "$k-settings-$($p.ToLower())"; $k++ }
 }
 Check 'Start with Windows can be switched on and off' {
   Press (SettingsWindow) 'General'; Press (SettingsWindow) 'Start with Windows'; $v = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').DynamicHub
@@ -347,7 +350,7 @@ Check 'The mouse wheel scrolls every settings page' {
   $w = SettingsWindow; [void][Wh]::SetWindowPos($w, 0, 40, 60, 760, 420, 4); Start-Sleep -Milliseconds 400; $b = Rect $w; $said = @()
   # Every page was open before, so each still remembers an area under the pointer.
   function Places { $A::FromHandle($w).FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::TabItem } | ForEach-Object { $q = $_.Current.BoundingRectangle; [pscustomobject]@{ Out = $q.IsEmpty -or $q.Height -lt 1; Key = "$($_.Current.Name) $($q.Y)" } } }
-  foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Discord', 'Interaction', 'Privacy', 'Advanced', 'About') { foreach ($side in 'page', 'tabs') {
+  foreach ($p in 'General', 'Appearance', 'Position', 'Activities', 'Interaction', 'Privacy', 'Advanced', 'About') { foreach ($side in 'page', 'tabs') {
     Press $w $p; Start-Sleep -Milliseconds 350; $x = if ($side -eq 'page') { $b.R - 60 } else { $b.L + 60 }
     [void][N]::SetCursorPos($x, [int](($b.T + $b.B) / 2)); foreach ($i in 1..12) { [N]::mouse_event(0x800, 0, 0, 120, 0) }; Start-Sleep -Milliseconds 500
     $one = @(Places); foreach ($i in 1..3) { [N]::mouse_event(0x800, 0, 0, -120, 0); Start-Sleep -Milliseconds 40 }; Start-Sleep -Milliseconds 500; $two = @(Places)
@@ -385,62 +388,56 @@ Check 'A notification appears over a fullscreen window for a moment' {
   Start-Sleep 1; $front = [N]::GetForegroundWindow(); Toast 'During the game'
   Assert (Until { [N]::IsWindowVisible((Hub)) -and (Find (Hub) '*During the game*' $true) } 6000) 'not shown'; Start-Sleep -Milliseconds 500; Shot '85-over-fullscreen'
   Assert ([N]::GetForegroundWindow() -eq $front) 'took the focus from the game'; $r = Rect (Hub); $q = New-Object N+POINT; $q.X = [int](($r.L + $r.R) / 2); $q.Y = $r.T + 12
-  Assert ([N]::WindowFromPoint($q) -eq (Hub)) 'covered by the game'; Assert (Until { -not [N]::IsWindowVisible((Hub)) } 12000) 'did not hide again'
+  Assert ([N]::WindowFromPoint($q) -eq $f) 'the notification takes the mouse from the game'; Assert (Until { -not [N]::IsWindowVisible((Hub)) } 12000) 'did not hide again'
   Assert ([N]::IsWindowVisible($f)) 'the test window closed too early'; Assert (Until { [N]::IsWindowVisible((Hub)) } 25000) 'did not come back'
   Configure @{ fullscreen = 'hide' }; Fullscreen 11000; Assert (Until { -not [N]::IsWindowVisible((Hub)) } 4000) 'stayed visible'; Toast 'Not now'
   $seen = Until { [N]::IsWindowVisible((Hub)) -and [N]::FindWindow([NullString]::Value, 'fullscreen test') -ne [IntPtr]::Zero } 6000; Assert (-not $seen) 'shown although switched off'
   Start-Sleep 6; Configure @{ fullscreen = 'notify' }; 'shown, no focus taken, hidden again; not shown when switched off'
 }
 
-# ---------------------------------------------------------------- Discord, played by discord.ps1
-$rpc = "$Out\discord-requests.txt"
-function Asked($like) { @(Get-Content $rpc -ErrorAction SilentlyContinue | Where-Object { $_ -like $like }).Count }
-function DiscordOn($app) {
-  Quit; $s = Get-Content "$data\settings.json" -Raw | ConvertFrom-Json; $s.discord_app = $app; ($s.widgets | Where-Object { $_.id -eq 'discord' }).enabled = $true
-  [IO.File]::WriteAllText("$data\settings.json", ($s | ConvertTo-Json -Depth 8)); Launch @('--test-discord'); Away
+function Saved { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
+# A stand-in for a game: writes the clicks it receives into its title. Covers the screen, or only its upper part.
+function Game($ms, $part, $clip) {
+  $size = if ($part) { "Width=900;Height=420;Left=62;Top=0" } else { "WindowState='Maximized'" }
+  $hold = if ($clip) { '[Windows.Forms.Cursor]::Clip=New-Object Drawing.Rectangle 62,0,900,420' } else { '' }
+  $code = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;`$script:n=0;`$f=New-Object Windows.Forms.Form -Property @{Text='game 0';FormBorderStyle='None';StartPosition='Manual';$size;BackColor='DarkSlateBlue'};`$t=New-Object Windows.Forms.Timer -Property @{Interval=$ms};`$t.Add_Tick({`$f.Close()});`$t.Start();`$f.Add_MouseDown({`$script:n++;`$f.Text='game '+`$script:n});`$f.Add_Shown({`$f.Activate();$hold});[Windows.Forms.Application]::Run(`$f)"
+  $p = Start-Process powershell -PassThru -ArgumentList '-Sta', '-NoProfile', '-WindowStyle', 'Hidden', '-Command', "`"$code`""
+  Assert (Until { Hits 0 } 10000) 'no test window'; Start-Sleep 1; $p
 }
-function Configure2($dock) { Quit; $s = Get-Content "$data\settings.json" -Raw | ConvertFrom-Json; $s.dock = $dock; [IO.File]::WriteAllText("$data\settings.json", ($s | ConvertTo-Json -Depth 8)); Launch @('--test-discord'); Away }
-Check 'Discord: setting up is explained' {
-  Quit; Launch @('--settings'); Press (SettingsWindow) 'Discord'; Press (SettingsWindow) 'Show Discord in the hub'; Start-Sleep -Milliseconds 500; Shot '90-discord-setup'
-  [void](Need (SettingsWindow) '3. Paste the Application ID'); Panel 'Discord'; Shot '90-discord-panel'; [void](Need (Hub) 'Set up'); CloseHub
-  DiscordOn '123456789012345678'; Panel 'Discord'; [void](Need (Hub) 'Discord is not running'); CloseHub
+function Hits($n) { [N]::FindWindow([NullString]::Value, "game $n") -ne [IntPtr]::Zero }
+function Middle { $r = Rect (Hub); , @([int](($r.L + $r.R) / 2), [int](($r.T + $r.B) / 2)) }
+function NotOpen($why) { $r = Rect (Hub); Assert ([N]::IsWindowVisible((Hub))) "hidden: $why"; Assert ($r.B - $r.T -lt 60) "opened: $why" }
+Check 'In a fullscreen game the capsule stays and clicks go to the game' {
+  Configure @{ fullscreen = 'show' }; $p = Game 25000
+  try {
+    $m = Middle; Click $m[0] $m[1]; Assert (Until { Hits 1 }) 'the game did not get the click'; NotOpen 'fullscreen'; Shot '86-game'
+    Click $m[0] $m[1]; Assert (Until { Hits 2 }) 'second click lost'; Assert ((Get-Process -Id $p.Id).MainWindowHandle -ne 0) 'game gone'
+    Key $CTRL, $ALT, $SPACE; Start-Sleep 1; $r = Rect (Hub); Assert ($r.B - $r.T -gt 150) 'the shortcut does not open it'; Press (Hub) 'Timers'; Shot '86-game-panel'; CloseHub; Start-Sleep 1
+    Click $m[0] $m[1]; Assert (Until { Hits 3 }) 'after the panel the click was lost'; NotOpen 'after the panel'
+  } finally { Stop-Process $p -Force -ErrorAction SilentlyContinue }
+  Start-Sleep 1; $m = Middle; Click $m[0] $m[1]; Start-Sleep 1; $r = Rect (Hub); Assert ($r.B - $r.T -gt 150) 'without the game a click opens nothing'; CloseHub; Away
 }
-$fake = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\discord.ps1`"", '-Log', "`"$rpc`""
-Check 'Discord: permission, then channel and people' {
-  foreach ($i in 1..4) {
-    $g = New-Object System.Drawing.Bitmap 64, 64; $d = [System.Drawing.Graphics]::FromImage($g); $d.Clear([System.Drawing.Color]::FromName(('Crimson', 'SeaGreen', 'DarkOrange', 'RoyalBlue')[$i - 1]))
-    $d.FillEllipse([System.Drawing.Brushes]::White, 20, 14, 24, 24); $d.FillEllipse([System.Drawing.Brushes]::White, 10, 42, 44, 40); $d.Dispose(); $g.Save("$data\test-$i-pic$i.png"); $g.Dispose()
-  }
-  Panel 'Discord'; Assert (Until { Find (Hub) 'Connect' } 25000) 'Discord was not found'; Shot '91-discord-permission'; Press (Hub) 'Connect'
-  foreach ($n in 'Lounge', '9 people', 'Ada', 'Mia', 'Me') { [void](Need (Hub) $n) }; Start-Sleep 1; Away; Start-Sleep -Milliseconds 400; Shot '92-discord-channel'
-  $f = [IO.File]::ReadAllText("$data\discord.bin"); Assert ($f -notmatch 'access|123456789012345678') 'permission stored readably'
-  Assert ((Asked '*code_challenge*S256*') -eq 1) 'no proof key was sent'; Assert ((Asked '*SPEAKING_START*') -eq 1) 'speaking not followed'
+Check 'A game in a window that holds the pointer gets the clicks' {
+  $p = Game 20000 $true $true
+  try { $m = Middle; Click $m[0] $m[1]; Click $m[0] $m[1]; Assert (Until { Hits 2 }) 'clicks lost'; NotOpen 'pointer held' } finally { Stop-Process $p -Force -ErrorAction SilentlyContinue }
+  Start-Sleep 2; $m = Middle; Click $m[0] $m[1]; Start-Sleep 1; $r = Rect (Hub); Assert ($r.B - $r.T -gt 150) 'does not react afterwards'; CloseHub; Away
 }
-Check 'Discord: microphone, sound, screen sharing, soundboard' {
-  Press (Hub) 'Mute microphone in Discord'; [void](Need (Hub) 'Unmute microphone in Discord'); Assert ((Asked '*"mute":true*') -eq 1) 'mute not sent'
-  Press (Hub) 'Unmute microphone in Discord'; Press (Hub) 'Deafen in Discord'; [void](Need (Hub) 'Undeafen in Discord'); Assert ((Asked '*"deaf":true*') -eq 1) 'deafen not sent'
-  Press (Hub) 'Share your screen'; [void](Need (Hub) 'Stop sharing'); Start-Sleep -Milliseconds 400; Shot '93-discord-deafened'
-  Press (Hub) 'Undeafen in Discord'; Press (Hub) 'Soundboard'; Start-Sleep -Milliseconds 500; Shot '94-discord-sounds'; Press (Hub) 'golf clap'
-  Assert (Until { (Asked '*PLAY_SOUNDBOARD_SOUND*') -eq 1 }) 'sound not sent'; Assert ((Asked '*"guild_id":"5"*') -eq 1) 'server of the sound missing'
+Check 'A game Windows knows gets the clicks, another window does not' {
+  $k = 'HKCU:\System\GameConfigStore\Children\hub-verify'
+  $p = Game 12000 $true; try { $m = Middle; Click $m[0] $m[1]; Start-Sleep 1; $r = Rect (Hub); Assert (Hits 0) 'an ordinary window got the click'; Assert ($r.B - $r.T -gt 150) 'the hub did not open' } finally { Stop-Process $p -Force -ErrorAction SilentlyContinue; CloseHub; Away }
+  [void](New-Item $k -Force); Set-ItemProperty $k MatchedExeFullPath (Get-Process -Id $PID).Path
+  try { $p = Game 12000 $true; $m = Middle; Click $m[0] $m[1]; Assert (Until { Hits 1 }) 'the game did not get the click'; NotOpen 'known game' } finally { Stop-Process $p -Force -ErrorAction SilentlyContinue; Remove-Item $k -Force }
 }
-Check 'Discord: a message arrives in the hub' { CloseHub; [void](Need (Hub) '*Are you coming?*' $true); Start-Sleep -Milliseconds 400; Shot '95-discord-message'; Start-Sleep 7 }
-Check 'Discord: the capsule shows the channel' {
-  Away; Start-Sleep 1; Shot '96-discord-capsule'; [void](Need (Hub) 'Lounge'); [void](Need (Hub) '+*' $true); $r = Rect (Hub); Assert ($r.B - $r.T -ge 70) "no room for people: $($r.B - $r.T)"; Click ([int]($r.L + 60)) ([int]($r.T + 18)); Start-Sleep 1; Shot '96-discord-expanded'; Away; Start-Sleep 2
-  Configure2 'left'; Assert (Until { Find (Hub) '9' } 20000) 'not connected'; Start-Sleep 1; Shot '96-discord-upright'; Configure2 'top'
+Check 'Clicks go through always, or never, when set so' {
+  Configure @{ through = 'always' }; $m = Middle; Click $m[0] $m[1]; Start-Sleep 1; NotOpen 'always'; Panel 'Timers'; CloseHub
+  Configure @{ through = 'never' }; $p = Game 12000; try { $m = Middle; Click $m[0] $m[1]; Start-Sleep 1; $r = Rect (Hub); Assert ((Hits 0) -and $r.B - $r.T -gt 150) 'never: not opened' } finally { Stop-Process $p -Force -ErrorAction SilentlyContinue; CloseHub }
+  Configure @{ through = 'games'; fullscreen = 'notify' }; Away
 }
-Meter 'In a Discord voice channel (10 s)' 10
-Check 'Discord: the permission survives a restart' {
-  Quit; Launch @('--test-discord'); Away; Panel 'Discord'; Assert (Until { Find (Hub) 'Lounge' } 20000) 'not connected by itself'; Assert ((Asked '*"AUTHORIZE"*') -eq 1) 'asked again'
-}
-Check 'Discord: leaving the channel' { Press (Hub) 'Leave the voice channel'; [void](Need (Hub) 'Not in a voice channel'); Shot '97-discord-left'; CloseHub }
-Check 'Discord: works when screen sharing is refused' {
-  DiscordOn '123456789012345679'; Panel 'Discord'; Assert (Until { Find (Hub) 'Connect' } 20000) 'the permission of another application was used'; Press (Hub) 'Connect'
-  [void](Need (Hub) 'Lounge'); Assert (-not (Find (Hub) 'Share your screen')) 'offers sharing'; Shot '98-discord-no-sharing'
-}
-Check 'Discord: closing it is noticed' { Stop-Process $fake -Force; [void](Need (Hub) 'Discord is not running'); CloseHub; $l = Get-Content "$data\diagnostics.log" -Raw; Assert ($l -notmatch 'Lounge|Mia|coming') 'private text in the log' }
-Check 'Discord: switching it off forgets the permission' {
-  Start-Process $exe '--settings'; Start-Sleep 1; Press (SettingsWindow) 'Discord'; Start-Sleep -Milliseconds 400; Shot '99-discord-page'; Press (SettingsWindow) 'Remove'; Start-Sleep 1
-  Assert (-not (Test-Path "$data\discord.bin")) 'file left'; Press (SettingsWindow) 'Show Discord in the hub'; Start-Sleep 1; Quit; Launch; Away
+Check 'Settings of the version with Discord keep the widgets' {
+  Quit; $s = Saved; $s.widgets = @($s.widgets[1], $s.widgets[0], [pscustomobject]@{ id = 'discord'; enabled = $true; priority = 45; in_hub = $true }) + @($s.widgets | Select-Object -Skip 2); $first = $s.widgets[0].id
+  [IO.File]::WriteAllText("$data\settings.json", ($s | ConvertTo-Json -Depth 8)); 'x' | Set-Content "$data\discord.bin"
+  Launch; Assert (-not (Test-Path "$data\discord.bin")) 'old permission left'; Start-Process $exe '--settings'; Start-Sleep 1; Press (SettingsWindow) 'Position'; Press (SettingsWindow) 'In games'; Quit; Launch; Away
+  Assert ((Saved).widgets[0].id -eq $first) "order lost: $((Saved).widgets[0].id)"
 }
 Check 'Damaged settings are recovered' { Quit; '{ broken' | Set-Content "$data\settings.json"; Launch; Assert (HubProc) 'not running'; Get-ChildItem $data -Filter 'settings*' | ForEach-Object Name }
 Check 'Ended by force, starts again' { Stop-Process (HubProc) -Force; Start-Sleep 1; Launch; Assert (HubProc) 'not running' }
@@ -485,7 +482,6 @@ Check 'Pictures in the middle of an animation (half speed)' {
 }
 
 # ---------------------------------------------------------------- dragging the capsule
-function Saved { Get-Content "$data\settings.json" -Raw | ConvertFrom-Json }
 function Pull($x, $y, $shot) {
   $r = Rect (Hub); $fx = ($r.L + $r.R) / 2; $fy = ($r.T + $r.B) / 2
   [void][N]::SetCursorPos($fx, $fy); Start-Sleep -Milliseconds 150; [N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60
@@ -521,10 +517,24 @@ Check 'Upright capsule with a running timer' {
 }
 Check 'Position page' { Quit; Launch @('--settings'); Press (SettingsWindow) 'Position'; Start-Sleep -Milliseconds 600; Shot '78-position-page'; [void](Need (SettingsWindow) 'Position along the edge'); Quit; Launch; Away }
 Check 'Dragged back to the top it lies down where it is dropped' {
-  Pull ([int]($b.Width * 0.3)) 20 '79-top'; $r = Rect (Hub); $c = ($r.L + $r.R) / 2; $t = "$($r.R - $r.L)x$($r.B - $r.T), middle $c"
+  Pull ([int]($b.Width * 0.3)) 14 '79-top'; $r = Rect (Hub); $c = ($r.L + $r.R) / 2; $t = "$($r.R - $r.L)x$($r.B - $r.T), middle $c"
   Assert ($r.R - $r.L -gt $r.B - $r.T) "still upright: $t"; Assert ([math]::Abs($c - $b.Width * 0.3) -le 30) $t; Assert ($r.T -le 24) "top $($r.T)"
-  Pull ([int]($b.Width / 2 + 6)) 20; $r = Rect (Hub); $c = ($r.L + $r.R) / 2; Assert ([math]::Abs($c - $b.Width / 2) -le 1) "did not snap to the middle: $c"
+  Pull ([int]($b.Width / 2 + 6)) 14; $r = Rect (Hub); $c = ($r.L + $r.R) / 2; Assert ([math]::Abs($c - $b.Width / 2) -le 1) "did not snap to the middle: $c"
   "$t; near the middle it snaps to $c"
+}
+Check 'Dropped anywhere it stays there and opens towards the middle' {
+  $o = @()
+  foreach ($q in @(@(0.35, 0.35, 'upper'), @(0.6, 0.8, 'lower'))) {
+    $x = [int]($b.Width * $q[0]); $y = [int]($b.Height * $q[1]); Pull $x $y "87-$($q[2])"; $r = Rect (Hub)
+    Assert ([math]::Abs(($r.L + $r.R) / 2 - $x) -le 20 -and [math]::Abs(($r.T + $r.B) / 2 - $y) -le 20) "at $($r.L),$($r.T) for $x,$y"; Assert ($r.R - $r.L -gt $r.B - $r.T) 'upright'
+    Assert ((Saved).dock -eq 'free') "stored: $((Saved).dock)"; Click $x (($r.T + $r.B) / 2); Start-Sleep 1; Shot "87-$($q[2])-panel"; $w = Rect (Hub)
+    Assert ($w.B - $w.T -gt 150 -and $w.T -ge 0 -and $w.B -le $b.Height) "panel $($w.T)..$($w.B)"
+    if ($q[2] -eq 'upper') { Assert ([math]::Abs($w.T - $r.T) -le 1) "top moved $($r.T) -> $($w.T)" } else { Assert ([math]::Abs($w.B - $r.B) -le 1) "bottom moved $($r.B) -> $($w.B)" }
+    CloseHub; Away; Start-Sleep -Milliseconds 600; $e = Rect (Hub); Assert ([math]::Abs($e.T - $r.T) -le 1 -and [math]::Abs($e.L - $r.L) -le 1) "came back to $($e.L),$($e.T)"; $o += "$($q[2]) $($r.L),$($r.T)"
+  }
+  Quit; Launch; Away; Start-Sleep -Milliseconds 500; $e = Rect (Hub); Assert ([math]::Abs($e.T - $r.T) -le 1) 'elsewhere after a restart'
+  Start-Process $exe '--settings'; Start-Sleep 1; Press (SettingsWindow) 'Position'; Start-Sleep -Milliseconds 500; Shot '88-position-free'; [void](Need (SettingsWindow) 'Height on the screen'); Quit; Launch; Away
+  Pull ([int]($b.Width / 2)) 12; Assert ((Saved).dock -eq 'top') 'does not go back to the top'; $o -join '; '
 }
 Meter 'Idle after dragging (10 s)' 10
 

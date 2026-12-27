@@ -1,9 +1,9 @@
 //! The application: windows, message loop, and the wiring between integrations,
 //! state machine and interface.
 use crate::model::Event;
-use crate::{audio, clip, discord, disk, drop::{self, DropEvent}, gfx::*, jobs, media, model::*, notif, panels, quiet, settings, shell::{self, Pick}, sound, system, uia, ui::*, update, win::{self, *}};
+use crate::{audio, clip, disk, drop::{self, DropEvent}, gfx::*, jobs, media, model::*, notif, panels, quiet, settings, shell::{self, Pick}, sound, system, uia, ui::*, update, win::{self, *}};
 use hub_core::{
-    activity::Activity, anim::{Motion, Spring}, brand, clipboard::{Added, Content, Limits}, config::*, discord::Twins, format as f, hotkey::Hotkey,
+    activity::Activity, anim::{Motion, Spring}, brand, clipboard::{Added, Content, Limits}, config::*, format as f, hotkey::Hotkey,
     i18n::Lang, machine::{HubState, Input}, position::{self, Dock, MonitorChoice}, store, theme::{Color, Theme}, timers::{Kind, Timers},
     transfer::{Collision, Job, Op, Rate}, widgets::WidgetId,
 };
@@ -29,6 +29,7 @@ const T_WAKE: usize = 1;
 const T_FULL: usize = 2;
 const T_PLACE: usize = 3;
 const T_FRAME: usize = 4;
+const T_CONFINED: usize = 5;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -54,8 +55,8 @@ fn with<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
 struct Drag {
     /// Where it was grabbed, as a share of its size.
     hold: (f32, f32),
-    /// Logical distance from the left and right at which it takes to that side.
-    reach: (f32, f32),
+    /// Logical distance from the left, right and top at which it takes to that edge.
+    reach: (f32, f32, f32),
     dock: Dock,
     /// Pointer in the last frame.
     at: POINT,
@@ -86,8 +87,12 @@ struct Hub {
     drag: Option<Drag>,
     /// Middle of the capsule on the screen, as last shown and without `slip`.
     mid: (i32, i32),
+    mid_h: i32,
     /// Distance still to travel after being let go or turned, in pixels.
     slip: [Spring; 2],
+    /// The mouse goes through to the program below, as asked for and as set.
+    through: bool,
+    passing: bool,
     /// The place changed: travel there instead of jumping.
     glide: bool,
 }
@@ -112,14 +117,8 @@ struct App {
     media: Option<SyncSender<MediaCmd>>,
     audio: Option<audio::Handle>,
     notif: Option<SyncSender<notif::Msg>>,
-    /// The connection to Discord and the application it was opened for.
-    discord: Option<(SyncSender<discord::Msg>, String)>,
-    test_discord: bool,
     /// Build machines have no sound device: the volume of one program is made up.
     test_volume: bool,
-    /// Whether the people in the voice channel are on screen.
-    watching: bool,
-    twins: Twins,
     /// Permission was asked for, or its absence mentioned, since the program started.
     notif_asked: bool,
     /// The user just asked for notifications and has not seen an outcome yet.
@@ -327,6 +326,8 @@ impl App {
     fn new(args: &[String]) -> Result<Self> {
         let g = Gfx::new()?;
         let (s, loaded) = Settings::load(&file("settings.json"));
+        // The permission for Discord that versions 1.4 and 1.5 kept.
+        let _ = std::fs::remove_file(file("discord.bin"));
         LOGGING.store(s.logging, Ordering::Relaxed);
         log("app", format_args!("{} {} on {}, settings {loaded:?}", brand::PRODUCT, brand::VERSION, windows_version()));
         let (bus, rx) = Bus::new();
@@ -366,7 +367,6 @@ impl App {
                 media: Default::default(),
                 peaks: Default::default(),
                 audio: Audio { apps: if args.iter().any(|a| a == "--test-volume") { vec![AppVolume { key: "test".into(), owner: hub_core::mixer::Owner { exe: "media_session.exe".into(), id: String::new() }, volume: 0.6, ..Default::default() }] } else { vec![] }, ..Default::default() },
-                discord: Default::default(),
                 battery: system::battery(),
                 power: Default::default(),
                 sample: None,
@@ -412,7 +412,10 @@ impl App {
                 first: None,
                 hz: 60,
                 drag: None,
+                through: false,
+                passing: false,
                 mid: (0, 0),
+                mid_h: 0,
                 slip: [Spring::new(0.0); 2],
                 glide: false,
             };
@@ -428,11 +431,7 @@ impl App {
                 media: None,
                 audio: None,
                 notif: None,
-                discord: None,
                 test_volume: args.iter().any(|a| a == "--test-volume"),
-                test_discord: args.iter().any(|a| a == "--test-discord"),
-                watching: false,
-                twins: Default::default(),
                 dl: None,
                 sampling: None,
                 quiet: None,
@@ -545,6 +544,7 @@ impl App {
         }
         self.m.hub.dnd = self.m.s.dnd;
         self.m.hub.hidden = !self.m.s.enabled || self.hidden;
+        self.fullscreen();
         let on = |w| self.m.s.on(w);
         let (media_on, audio_on, notif_on, clip_on) = (on(WidgetId::Media), on(WidgetId::Audio) || on(WidgetId::Quick) || on(WidgetId::Media), on(WidgetId::Notifications), on(WidgetId::Clipboard));
         match (&self.media, media_on) {
@@ -565,22 +565,6 @@ impl App {
                 self.m.audio = Default::default();
             }
             _ => {}
-        }
-        let app = Some(&self.m.s.discord_app).filter(|a| on(WidgetId::Discord) && !a.is_empty()).cloned();
-        if self.discord.as_ref().is_some_and(|d| Some(&d.1) != app.as_ref()) {
-            self.tell_discord(discord::Msg::Stop);
-            self.discord = None;
-            self.m.discord = Link::Off;
-            self.m.icons.retain(|k, _| !k.starts_with("dc:"));
-            self.watching = false;
-        }
-        match app {
-            Some(app) if self.discord.is_none() => {
-                let o = discord::Options { app: app.clone(), messages: self.m.s.discord_notify, test: self.test_discord };
-                self.discord = Some((discord::start(self.bus.clone(), o), app));
-            }
-            Some(_) => self.tell_discord(discord::Msg::Messages(self.m.s.discord_notify)),
-            None => {}
         }
         match (&self.notif, notif_on) {
             (None, true) => self.notif = Some(notif::start(self.bus.clone())),
@@ -801,7 +785,6 @@ impl App {
             || self.m.downloads.iter().any(|d| matches!(d.state, DlState::Active | DlState::Waiting))
             || !self.m.tasks.is_empty();
         self.keep("transfers", WidgetId::Transfers, on(self, WidgetId::Transfers) && busy);
-        self.keep("discord", WidgetId::Discord, self.m.voice().is_some_and(|v| v.channel.is_some()));
         for w in [WidgetId::Audio, WidgetId::Battery] {
             if !on(self, w) {
                 self.m.acts.remove_widget(w, t);
@@ -1160,56 +1143,11 @@ impl App {
             }
             Event::Shelf(v) => v.into_iter().for_each(|(p, i)| self.m.shelf.learn(&p, i)),
             Event::Update(a) => self.updated(a),
-            Event::Discord(l) => {
-                // Nothing may arrive late from a connection that was switched off.
-                if self.discord.is_some() {
-                    // Forgotten with the connection, and asked for again with the next.
-                    if !matches!(l, Link::On(_)) {
-                        self.m.icons.retain(|k, _| !k.starts_with("dc:"));
-                    }
-                    self.m.discord = l;
-                }
-            }
-            Event::DiscordMessage(title, body) => self.discord_message(title, body),
-            Event::DiscordRefused => {
-                let (t, d) = (self.m.t("dc.no").into(), self.m.t("dc.no.d").into());
-                self.own("messages-square", t, d, None, false);
-            }
             Event::LaunchFailed(n) => {
                 let s = self.m.t("launch.failed").replace("{}", &n);
                 self.own("triangle-alert", s, String::new(), None, true);
             }
         }
-    }
-
-    fn tell_discord(&self, m: discord::Msg) {
-        if let Some((d, _)) = &self.discord {
-            let _ = d.try_send(m);
-        }
-    }
-
-    /// Discord tells about messages itself, also when it sends Windows none.
-    fn discord_message(&mut self, title: String, body: String) {
-        const NAME: &str = "Discord";
-        if self.discord.is_none() || !self.m.s.discord_notify || self.m.s.notify_blocked.iter().any(|a| a == NAME) || self.twins.seen(true, &body, now()) {
-            return;
-        }
-        let important = self.m.s.notify_priority.iter().any(|a| a == NAME);
-        if !self.m.s.dnd || important {
-            sound::play(self.m.s.sound, self.m.s.sound_volume);
-        }
-        let hide = self.m.s.hide_sensitive;
-        self.notify(Notice {
-            icon: "messages-square",
-            image: None,
-            source: NAME.into(),
-            title: if hide { self.m.t("nt.new").into() } else { title },
-            body: if hide { String::new() } else { body },
-            open: Some(WidgetId::Discord),
-            important,
-            toast: None,
-            update: false,
-        });
     }
 
     fn toasts(&mut self, a: Access, list: Vec<Toast>) {
@@ -1227,10 +1165,7 @@ impl App {
         if a == Access::Allowed {
             self.notif_wanted = false;
             if let Some(seen) = &self.seen_toasts {
-                let mut new: Vec<Toast> = list.iter().filter(|t| !seen.contains(&t.id) && !self.m.s.notify_blocked.contains(&t.app)).take(5).cloned().collect();
-                if self.m.voice().is_some() && self.m.s.discord_notify {
-                    new.retain(|t| !t.app.to_lowercase().contains("discord") || !self.twins.seen(false, &t.body, now()));
-                }
+                let new: Vec<Toast> = list.iter().filter(|t| !seen.contains(&t.id) && !self.m.s.notify_blocked.contains(&t.app)).take(5).cloned().collect();
                 // Where the hub could hold Windows back but did not, Windows already plays a sound.
                 // The packaged version never can, so there the choice of sound decides.
                 let heard = (win::packaged() || quiet::state() == quiet::State::Held) && new.iter().any(|t| !self.m.s.dnd || self.m.s.notify_priority.contains(&t.app));
@@ -1538,18 +1473,6 @@ impl App {
                     a.send(c);
                 }
             }
-            Cmd::Discord(c) => {
-                use discord::Msg as D;
-                self.tell_discord(match c {
-                    DiscordCmd::Connect => D::Connect,
-                    DiscordCmd::Mute(v) => D::Mute(v),
-                    DiscordCmd::Deafen(v) => D::Deafen(v),
-                    DiscordCmd::Share => D::Share,
-                    DiscordCmd::Leave => D::Leave,
-                    DiscordCmd::Play(s) => D::Play(s),
-                    DiscordCmd::Forget => return self.forget_discord(),
-                });
-            }
             Cmd::Brightness(v) => drop_send(&self.sys, system::Msg::Brightness(v)),
             Cmd::Scheme(g) => drop_send(&self.sys, system::Msg::Scheme(g)),
             Cmd::Open(w) => self.open(w),
@@ -1689,7 +1612,6 @@ impl App {
                 let n = shell::app_display_name(&id);
                 shell::launch(&self.bus, format!("{}{id}", shell::APP_PREFIX), String::new(), false, n);
             }
-            Cmd::WantIcon(k) if k.starts_with("dc:") => discord::picture(&self.bus, &k[3..], self.test_discord),
             Cmd::WantIcon(k) => {
                 let _ = self.shell.try_send(shell::Want::Icon(k));
             }
@@ -1777,7 +1699,6 @@ impl App {
                 self.m.timers = Default::default();
                 self.m.reminders = Default::default();
                 self.m.shelf.clear();
-                self.forget_discord();
                 self.m.transfers.retain(|t| matches!(t.state, JobState::Running(..)));
                 for n in ["timers.json", "reminders.json", "shelf.json", "transfers.json", "diagnostics.log", "diagnostics.old.log"] {
                     disk::later(move || store::remove(&file(n)));
@@ -1794,17 +1715,6 @@ impl App {
             }
         }
         self.redraw();
-    }
-
-    /// Takes the permission back on this computer and starts over.
-    fn forget_discord(&mut self) {
-        self.tell_discord(discord::Msg::Stop);
-        self.discord = None;
-        self.m.discord = Link::Off;
-        self.watching = false;
-        discord::forget();
-        disk::flush();
-        self.apply(false);
     }
 
     fn tell(&self, m: notif::Msg) {
@@ -1859,6 +1769,12 @@ impl App {
                     }
                     MOVE_PENDING.store(false, Ordering::Relaxed);
                     self.fullscreen();
+                }
+                T_CONFINED => {
+                    if !pointer_confined() {
+                        let _ = unsafe { KillTimer(Some(h), T_CONFINED) };
+                        self.fullscreen();
+                    }
                 }
                 T_FRAME => unsafe {
                     let _ = KillTimer(Some(h), T_FRAME);
@@ -1945,6 +1861,12 @@ impl App {
                 let _ = unsafe { ReleaseCapture() };
             }
             WM_CAPTURECHANGED if self.hub.drag.is_some() && l.0 != h.0 as isize => self.drop_hub(),
+            // A game can take the pointer long after it came to the front.
+            WM_MOUSEMOVE if self.hub.ui.mouse.is_none() && self.m.hub.panel().is_none() && self.m.s.through == Through::Games && pointer_confined() => {
+                self.hub.through = true;
+                self.pass_mouse();
+                unsafe { SetTimer(Some(h), T_CONFINED, 1000, None) };
+            }
             WM_MOUSEMOVE => {
                 let first = self.hub.ui.mouse.is_none();
                 self.input(false, h, msg, w, l);
@@ -2169,7 +2091,8 @@ impl App {
         let (x, y) = self.hub.ui.press_at;
         // Lying down it turns when its end touches the side; standing it has no such end.
         let reach = |d: f32| if self.m.dock.side() { 90.0 } else { (d + 8.0).clamp(64.0, 180.0) };
-        let reach = (reach(x), reach(w - x));
+        // The top holds on a little, so that a careless move does not tear it off.
+        let reach = (reach(x), reach(w - x), y.min(40.0) + 36.0);
         self.hub.ui.cancel_press();
         self.hover_at = None;
         self.collapse_at = None;
@@ -2185,12 +2108,12 @@ impl App {
         self.hub.dirty = true;
     }
 
-    /// Lets go: the hub stays at the edge it is over.
+    /// Lets go: the hub stays at the edge it is over, or where it is.
     fn drop_hub(&mut self) {
         let Some(d) = self.hub.drag.take() else { return };
         let here = unsafe { monitor(MonitorFromPoint(d.at, MONITOR_DEFAULTTONEAREST)) };
         if let Some(mon) = here {
-            let spot = position::drop_at(&mon, d.dock, self.hub.mid, &self.m.s.spot());
+            let spot = position::drop_at(&mon, d.dock, self.hub.mid, self.hub.mid_h, &self.m.s.spot());
             if self.monitor().is_some_and(|m| m.name != mon.name) {
                 self.m.s.monitor = if mon.primary { MonitorChoice::Primary } else { MonitorChoice::Named(mon.name) };
             }
@@ -2211,9 +2134,10 @@ impl App {
             monitor(MonitorFromPoint(d.at, MONITOR_DEFAULTTONEAREST))
         }?;
         let k = position::scale(mon.dpi, self.m.s.scale);
-        let dock = position::edge(&mon, d.at.x, ((d.reach.0 * k) as i32, (d.reach.1 * k) as i32));
-        if dock != d.dock {
-            d.dock = dock;
+        let dock = position::edge(&mon, (d.at.x, d.at.y), ((d.reach.0 * k) as i32, (d.reach.1 * k) as i32, (d.reach.2 * k) as i32));
+        let turns = dock != d.dock && (dock.side() || d.dock.side());
+        d.dock = dock;
+        if turns {
             // Its shape changes under the pointer: hold it in the middle from here on.
             d.hold = (0.5, 0.5);
         }
@@ -2227,13 +2151,53 @@ impl App {
     }
 
     fn fullscreen(&mut self) {
-        let old = (self.m.hub.fullscreen, self.m.hub.over);
+        let old = (self.m.hub.fullscreen, self.m.hub.over, self.hub.through);
+        let full = self.is_fullscreen();
+        let confined = self.m.s.through == Through::Games && pointer_confined();
+        if confined {
+            unsafe { SetTimer(Some(self.hub.hwnd), T_CONFINED, 1000, None) };
+        }
+        self.hub.through = match self.m.s.through {
+            Through::Games => full || confined || self.game_in_front(),
+            Through::Always => true,
+            Through::Never => false,
+        };
         let presenting = unsafe { SHQueryUserNotificationState() }.is_ok_and(|q| q == QUNS_PRESENTATION_MODE);
-        self.m.hub.fullscreen = self.m.s.fullscreen != Fullscreen::Show && self.is_fullscreen();
+        self.m.hub.fullscreen = self.m.s.fullscreen != Fullscreen::Show && full;
         // Never in front of an audience.
         self.m.hub.over = self.m.s.fullscreen == Fullscreen::Notify && !presenting;
-        if old != (self.m.hub.fullscreen, self.m.hub.over) || self.m.s.monitor == MonitorChoice::Active {
+        if old != (self.m.hub.fullscreen, self.m.hub.over, self.hub.through) || self.m.s.monitor == MonitorChoice::Active {
             self.hub.dirty = true;
+        }
+    }
+
+    /// A game on the hub's display, in a window or not.
+    fn game_in_front(&self) -> bool {
+        let fg = unsafe { GetForegroundWindow() };
+        if fg.is_invalid() || !is_game(fg) {
+            return false;
+        }
+        let at = unsafe { monitor(MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY)) };
+        matches!((at, self.monitor()), (Some(a), Some(b)) if a.name == b.name)
+    }
+
+    /// Lets the mouse through to the program below. An open panel was asked for and takes it.
+    fn pass_mouse(&mut self) {
+        let want = self.hub.through && self.m.hub.panel().is_none() && self.hub.drag.is_none();
+        if want == self.hub.passing {
+            return;
+        }
+        self.hub.passing = want;
+        let h = self.hub.hwnd;
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let bit = WS_EX_TRANSPARENT.0 as isize;
+            SetWindowLongPtrW(h, GWL_EXSTYLE, if want { ex | bit } else { ex & !bit });
+        }
+        if want {
+            self.hub.ui.cancel_press();
+            self.hub.ui.mouse_leave();
+            self.hover_at = None;
         }
     }
 
@@ -2352,12 +2316,13 @@ impl App {
         self.m.hub.settle();
         let held = self.follow();
         let dock = self.hub.drag.as_ref().map_or(self.m.s.dock, |d| d.dock);
-        let turned = dock != self.m.dock;
+        let turned = dock != self.m.dock && (dock.side() || self.m.dock.side());
+        self.m.dock = dock;
         if turned {
-            self.m.dock = dock;
             self.hub.glide = true;
         }
         let state = self.m.hub.state();
+        self.pass_mouse();
         let motion = self.motion();
         let started = Instant::now();
         let dt = self.hub.last.map_or(0.008, |l| (started - l).as_secs_f32());
@@ -2436,11 +2401,6 @@ impl App {
             let apps = self.m.toasts.iter().map(|t| t.app_id.clone()).collect();
             quiet::want(quiet, apps, move || bus.send(Event::Quiet));
         }
-        let watching = panels::people_visible(&self.m, state);
-        if watching != self.watching && self.discord.is_some() {
-            self.watching = watching;
-            self.tell_discord(discord::Msg::Watch(watching));
-        }
         let visual = panels::wave_visible(&self.m, state);
         if visual != self.visual {
             self.visual = visual;
@@ -2478,6 +2438,7 @@ impl App {
         hub.scale = k;
         let (w, h) = (hub.w.value.max(20.0), hub.h.value.max(16.0));
         let side = dock.side();
+        let spot = position::Spot { dock, ..self.m.s.spot() };
         // Even along the axis it is centred on, so the middle never wavers.
         let ph = if side { (h * k / 2.0).round() as i32 * 2 } else { (h * k).round() as i32 };
         let pw = (w * k / 2.0).round() as i32 * 2;
@@ -2498,8 +2459,8 @@ impl App {
         let rad = (w.min(h) / 2.0).min(self.m.s.radius);
         // Content is laid out at its final size, against the edge the hub grows from.
         let seat = |w: f32, h: f32| r(
-            match dock { Dock::Top => view.cx() - w / 2.0, Dock::Left => 0.0, Dock::Right => view.w - w },
-            if side { view.cy() - h / 2.0 } else { 0.0 },
+            match dock { Dock::Top | Dock::Free => view.cx() - w / 2.0, Dock::Left => 0.0, Dock::Right => view.w - w },
+            if side { view.cy() - h / 2.0 } else if spot.rises() { view.h - h } else { 0.0 },
             w,
             h,
         );
@@ -2559,7 +2520,7 @@ impl App {
         if fade >= 1.0 {
             hub.prev = None;
         }
-        let mut at = position::place(&mon, pw, ph, &position::Spot { dock, ..self.m.s.spot() });
+        let mut at = position::place(&mon, pw, ph, &spot);
         let mut following = false;
         if let Some(d) = &hub.drag {
             let fit = |v: i32, lo: i32, len: i32, size: i32| v.min(lo + len - size).max(lo);
@@ -2579,6 +2540,7 @@ impl App {
             }
         }
         hub.mid = mid;
+        hub.mid_h = ph;
         for s in &mut hub.slip {
             // The last half pixel cannot be seen.
             if s.value.abs() < 0.5 && s.velocity().abs() < 30.0 {

@@ -1,6 +1,6 @@
 //! Content of the capsule in every state, and of each widget panel.
 use crate::{gfx::*, model::*, ui::*, win};
-use hub_core::{clipboard::Content, config::IdleContent, datetime::{Date, DateTime}, discord::{Person, Voice}, format as f, machine::HubState, shelf::Info,
+use hub_core::{clipboard::Content, config::IdleContent, datetime::{Date, DateTime}, format as f, machine::HubState, shelf::Info,
     theme::Color, timers::Kind, transfer::{Collision, Op}, widgets::WidgetId};
 
 pub const TABS_H: f32 = 34.0;
@@ -34,12 +34,11 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
                 IdleContent::DateTime => (base.max(measure(&idle_text(m), Font::BodyStrong) + 64.0), 30.0),
             }
         }
-        HubState::Compact => (250.0, 40.0 + faces_height(m)),
-        HubState::Multiple => (286.0, 40.0 + faces_height(m)),
+        HubState::Compact => (250.0, 40.0),
+        HubState::Multiple => (286.0, 40.0),
         HubState::Expanded => (350.0, match m.acts.primary().map(|a| a.widget) {
             Some(WidgetId::Media) if m.player_volume().is_some() => 158.0,
             Some(WidgetId::Media) => 124.0,
-            Some(WidgetId::Discord) => 104.0 + faces_height(m),
             _ => 104.0,
         }),
         HubState::Notification if m.notices.front().is_some_and(|n| n.update) => (350.0, 122.0),
@@ -53,11 +52,6 @@ pub fn size(m: &Model, s: HubState, measure: &dyn Fn(&str, Font) -> f32) -> (f32
                     WidgetId::Media => {
                         172.0 + if m.media.sessions.len() > 1 { 40.0 } else { 0.0 } + if m.player_volume().is_some() { 40.0 } else { 0.0 }
                     }
-                    WidgetId::Discord => match m.voice() {
-                        Some(v) if m.forms.sounds && !v.sounds.is_empty() => (90.0 + 38.0 * v.sounds.len().div_ceil(3) as f32).min(320.0),
-                        Some(v) => v.channel.as_ref().map_or(120.0, |c| (90.0 + 32.0 * c.people.len().max(1) as f32).min(320.0)),
-                        None => 210.0,
-                    },
                     WidgetId::Audio => (158.0 + 40.0 * m.audio.apps.len().max(1) as f32).min(340.0),
                     WidgetId::Timers => if m.timers.list.is_empty() { 252.0 } else { 330.0 },
                     WidgetId::System => 236.0,
@@ -288,66 +282,7 @@ fn work(m: &Model) -> Option<(Option<f32>, String, String)> {
     m.tasks.first().map(|t| (None, t.name.clone(), f::clock((win::unix().saturating_sub(t.started)) / 1000)))
 }
 
-/// Room for the people below the name of their channel.
-fn faces_height(m: &Model) -> f32 {
-    let some = m.acts.primary().is_some_and(|a| a.widget == WidgetId::Discord) && m.voice().and_then(|v| v.channel.as_ref()).is_some_and(|c| !c.people.is_empty());
-    if some { 36.0 } else { 0.0 }
-}
-
-pub fn people_visible(m: &Model, s: HubState) -> bool {
-    match s {
-        HubState::Panel(w) => w == WidgetId::Discord,
-        HubState::Compact | HubState::Multiple | HubState::Expanded => faces_height(m) > 0.0,
-        _ => false,
-    }
-}
-
-/// How many of `n` people are drawn where `room` fit; the rest becomes a number.
-fn faces_shown(n: usize, room: usize) -> usize {
-    if n <= room { n } else { room.saturating_sub(1) }
-}
-
-/// One person: picture or initial, a ring while speaking, a mark while silent.
-fn face(ui: &mut Ui, m: &mut Model, i: Id, p: &Person, q: R) {
-    let th = ui.th;
-    let round = q.w / 2.0;
-    match m.face(p) {
-        Some(im) => ui.p.image(q, &im, round),
-        None => {
-            ui.p.fill(q, round, th.elevated);
-            let c: String = p.name.chars().find(|c| c.is_alphanumeric()).into_iter().flat_map(char::to_uppercase).collect();
-            ui.p.text(q, &c, Font::Caption, th.text2, Al::Center);
-        }
-    }
-    let a = ui.anim(i, 2, p.speaking as u8 as f32, ui.motion.content());
-    if a > 0.0 {
-        ui.p.stroke(q.inset(-2.0), round + 2.0, 2.0, th.success.fade(a));
-    }
-    if p.muted {
-        let b = r(q.right() - 10.0, q.bottom() - 10.0, 13.0, 13.0);
-        ui.p.fill(b, 6.5, th.background);
-        ui.p.icon(b, if p.deaf { "headphone-off" } else { "mic-off" }, 9.0, th.error);
-    }
-}
-
-/// The people in the voice channel side by side.
-fn faces(ui: &mut Ui, m: &mut Model, q: R) {
-    const SIZE: f32 = 24.0;
-    const STEP: f32 = 32.0;
-    let Some(c) = m.voice().and_then(|v| v.channel.clone()) else { return };
-    let n = faces_shown(c.people.len(), ((q.w + STEP - SIZE) / STEP) as usize);
-    let at = |i: usize| r(q.x + i as f32 * STEP, q.cy() - SIZE / 2.0, SIZE, SIZE);
-    for (i, p) in c.people.iter().take(n).enumerate() {
-        face(ui, m, id("face", i), p, at(i));
-    }
-    if n < c.people.len() {
-        ui.text(at(n), &format!("+{}", c.people.len() - n), Font::Caption, ui.th.text2, Al::Center);
-    }
-}
-
 fn compact(ui: &mut Ui, m: &mut Model, q: R) {
-    let whole = q;
-    let q = r(q.x, q.y, q.w, q.h - faces_height(m));
     let Some(a) = m.acts.primary().cloned() else { return };
     let others = m.acts.secondary().iter().map(|a| a.widget).collect::<Vec<_>>();
     let mut full = q;
@@ -363,9 +298,9 @@ fn compact(ui: &mut Ui, m: &mut Model, q: R) {
         if others.len() > 1 {
             ui.p.fill(r(c.right() - 7.0, c.y + 1.0, 7.0, 7.0), 3.5, ui.th.accent);
         }
-        ui.hit(id("main", 0), r(full.x, full.y, full.w, whole.h), ui.t("open_activity"), 20.0);
+        ui.hit(id("main", 0), full, ui.t("open_activity"), 20.0);
     } else {
-        ui.hit_all(id("main", 0), whole, ui.t("open_activity"), m.s.radius);
+        ui.hit_all(id("main", 0), full, ui.t("open_activity"), m.s.radius);
     }
     let mut b = r(full.x + 9.0, full.y, full.w - 9.0 - if others.is_empty() { 14.0 } else { 4.0 }, full.h);
     let lead = b.take_left(24.0).center(24.0, 24.0);
@@ -447,18 +382,6 @@ fn compact(ui: &mut Ui, m: &mut Model, q: R) {
             ui.text(b.take_right(48.0), &f::percent(p.level, lang), Font::BodyStrong, th.text, Al::Right);
             ui.text(b, ui.t(if low { "battery.low" } else if p.charging { "battery.charging" } else if p.plugged { "battery.plugged" } else { "battery.on" }), Font::Body, th.text2, Al::Left);
         }
-        WidgetId::Discord => {
-            let Some((v, c)) = m.voice().and_then(|v| Some((v, v.channel.as_ref()?))) else { return };
-            let (icon, col) = voice_icon(v, &th);
-            let (name, n) = (c.name.clone(), c.people.len().to_string());
-            ui.p.icon(lead, icon, 16.0, col);
-            let t = b.take_right(38.0);
-            ui.p.icon(r(t.x, t.y, 16.0, t.h), if v.sharing == Some(true) { "screen-share" } else { "messages-square" }, 13.0, th.text2);
-            ui.text(r(t.x + 18.0, t.y, t.w - 18.0, t.h), &n, Font::Caption, th.text2, Al::Right);
-            b.w -= 6.0;
-            ui.text(b, &name, Font::BodyStrong, th.text, Al::Left);
-            faces(ui, m, r(whole.x + 14.0, q.bottom() - 2.0, whole.w - 28.0, 28.0));
-        }
         WidgetId::Shelf => {
             ui.p.icon(lead, "inbox", 16.0, th.accent);
             let t = ui.t("shelf.count").replace("{}", &m.shelf.items.len().to_string());
@@ -478,7 +401,6 @@ enum Bit {
     /// Progress, with an icon inside.
     Ring(f32, Color, Option<&'static str>),
     Art,
-    Face(usize),
     Wave,
     Bar(f32),
     Mark,
@@ -492,7 +414,7 @@ impl Bit {
             Self::Strong(_) => 16.0,
             Self::Small(..) => 14.0,
             Self::Ring(..) => 24.0,
-            Self::Art | Self::Face(_) => 28.0,
+            Self::Art => 28.0,
             Self::Wave => 18.0,
             Self::Bar(_) => 58.0,
         }
@@ -598,17 +520,6 @@ fn upright_bits(m: &Model, s: HubState) -> Vec<Bit> {
                 v.extend([Bit::Icon(battery_icon(&p), if low { th.error } else if p.plugged { th.success } else { th.text }), Bit::Small(f::percent(p.level, lang), th.text)]);
             }
         }
-        WidgetId::Discord => {
-            if let Some((x, c)) = m.voice().and_then(|x| Some((x, x.channel.as_ref()?))) {
-                let (icon, col) = voice_icon(x, &th);
-                v.extend([Bit::Icon(icon, col), Bit::Small(c.people.len().to_string(), th.text)]);
-                let n = faces_shown(c.people.len(), 6);
-                v.extend((0..n).map(Bit::Face));
-                if n < c.people.len() {
-                    v.push(Bit::Small(format!("+{}", c.people.len() - n), th.text2));
-                }
-            }
-        }
         WidgetId::Shelf => v.extend([Bit::Icon("inbox", th.accent), Bit::Strong(m.shelf.items.len().to_string())]),
         _ => {}
     }
@@ -672,11 +583,6 @@ fn upright(ui: &mut Ui, m: &mut Model, s: HubState, q: R) {
             Bit::Art => {
                 if let Some(s) = m.media.now() {
                     art(ui, s, c.center(28.0, 28.0), 7.0);
-                }
-            }
-            Bit::Face(i) => {
-                if let Some(p) = m.voice().and_then(|v| v.channel.as_ref()?.people.get(i).cloned()) {
-                    face(ui, m, id("upface", i), &p, c.center(24.0, 24.0));
                 }
             }
             Bit::Wave => {
@@ -751,17 +657,6 @@ fn expanded(ui: &mut Ui, m: &mut Model, q: R) {
             ui.text(r(b.x + 58.0, b.y + 10.0, 120.0, 30.0), &f::percent(p.level, lang), Font::Heading, th.text, Al::Left);
             let s = battery_detail(m, &p);
             ui.caption(r(b.x + 58.0, b.y + 40.0, b.w - 58.0, 18.0), &s);
-        }
-        WidgetId::Discord => {
-            let Some(c) = m.voice().and_then(|v| v.channel.clone()) else { return };
-            let n = ui.t("dc.people").replace("{}", &c.people.len().to_string());
-            let mut t = title;
-            let w = ui.p.g.measure(&n, Font::Caption) + 6.0;
-            ui.text(t.take_right(w), &n, Font::Caption, th.text2, Al::Right);
-            ui.text(t, &c.name, Font::BodyStrong, th.text, Al::Left);
-            faces(ui, m, r(b.x + 2.0, b.y + 28.0, b.w - 4.0, 28.0));
-            let down = faces_height(m);
-            voice_row(ui, m, r(b.x, b.y + 32.0 + down, b.w, 38.0), false);
         }
         WidgetId::Shelf => {
             let t = ui.t("shelf.count").replace("{}", &m.shelf.items.len().to_string());
@@ -937,126 +832,6 @@ fn player_row(ui: &mut Ui, m: &mut Model, mut q: R) {
     }
 }
 
-fn voice_icon(v: &Voice, th: &hub_core::theme::Theme) -> (&'static str, Color) {
-    if v.deaf {
-        ("headphone-off", th.error)
-    } else if v.mute {
-        ("mic-off", th.error)
-    } else {
-        ("mic", th.success)
-    }
-}
-
-/// The buttons of a voice channel. `panel`: the sounds are shown in place.
-fn voice_row(ui: &mut Ui, m: &mut Model, q: R, panel: bool) {
-    let Some(v) = m.voice().cloned() else { return };
-    let inside = v.channel.is_some();
-    let silent = v.mute || v.deaf;
-    let sharing = v.sharing == Some(true);
-    let sounds = panel && m.forms.sounds;
-    let all = [
-        (true, if silent { "mic-off" } else { "mic" }, if silent { "dc.unmute" } else { "dc.mute" }, silent, DiscordCmd::Mute(!silent)),
-        (true, if v.deaf { "headphone-off" } else { "headphones" }, if v.deaf { "dc.undeafen" } else { "dc.deafen" }, v.deaf, DiscordCmd::Deafen(!v.deaf)),
-        (v.sharing.is_some() && inside, if sharing { "screen-share-off" } else { "screen-share" }, if sharing { "dc.unshare" } else { "dc.share" }, sharing, DiscordCmd::Share),
-        (inside, "phone-off", "dc.leave", false, DiscordCmd::Leave),
-    ];
-    let board = inside && !v.sounds.is_empty();
-    let n = all.iter().filter(|b| b.0).count() + board as usize;
-    let w = (q.w - 8.0 * (n - 1) as f32) / n as f32;
-    let mut q = q;
-    for (i, (_, icon, name, on, cmd)) in all.into_iter().enumerate().filter(|b| b.1.0) {
-        if i == 3 && board {
-            let c = q.take_left(w);
-            q.take_left(8.0);
-            ui.p.fill(c, 10.0, ui.th.surface2);
-            if ui.icon_toggle(id("dcvoice", 9), c, "music", ui.t("dc.sounds"), sounds, true) {
-                m.forms.sounds = !sounds;
-                if !panel {
-                    m.go(Cmd::Open(WidgetId::Discord));
-                }
-            }
-        }
-        let c = q.take_left(w);
-        q.take_left(8.0);
-        ui.p.fill(c, 10.0, ui.th.surface2);
-        let hit = if i == 3 {
-            ui.icon_button_with(id("dcvoice", i), c, icon, ui.t(name), 16.0, ui.th.error, true)
-        } else {
-            ui.icon_toggle(id("dcvoice", i), c, icon, ui.t(name), on, true)
-        };
-        if hit {
-            m.go(Cmd::Discord(cmd));
-        }
-    }
-}
-
-fn discord(ui: &mut Ui, m: &mut Model, mut q: R) {
-    let v = match m.discord.clone() {
-        Link::On(v) => v,
-        Link::Absent => return ui.empty(q, "messages-square", ui.t("dc.absent"), ui.t("dc.absent.d")),
-        Link::Asking => return ui.empty(q, "messages-square", ui.t("dc.asking"), ui.t("dc.asking.d")),
-        Link::Ready(why) if why != "dc.bad_id" => {
-            let hint = ui.t(if why.is_empty() { "dc.ready.d" } else { why });
-            if off(ui, m, q, "messages-square", ui.t("dc.ready"), hint, ui.t("dc.connect")) {
-                m.go(Cmd::Discord(DiscordCmd::Connect));
-            }
-            return;
-        }
-        Link::Off | Link::Ready(_) => {
-            if off(ui, m, q, "messages-square", ui.t("dc.setup"), ui.t("dc.setup.d"), ui.t("dc.setup.go")) {
-                m.go(Cmd::Settings(Some(crate::settings::DISCORD_PAGE)));
-            }
-            return;
-        }
-    };
-    let h = heading(ui, &mut q, v.channel.as_ref().map_or(ui.t("dc.nowhere"), |c| c.name.as_str()));
-    if let Some(c) = &v.channel {
-        let n = ui.t("dc.people").replace("{}", &c.people.len().to_string());
-        ui.text(r(h.right() - 90.0, h.y - 2.0, 90.0, 22.0), &n, Font::Caption, ui.th.text2, Al::Right);
-    }
-    q.take_top(4.0);
-    voice_row(ui, m, q.take_top(40.0), true);
-    q.take_top(12.0);
-    let Some(c) = v.channel else {
-        ui.caption(q.take_top(18.0), ui.t("dc.nowhere.d"));
-        return;
-    };
-    if m.forms.sounds && !v.sounds.is_empty() {
-        let w = (q.w - 6.0) / 3.0;
-        ui.scroll(id("dcsounds", 0), q, |ui, o| {
-            for (i, s) in v.sounds.iter().enumerate() {
-                let c = r(o.x + (i % 3) as f32 * w, o.y + (i / 3) as f32 * 38.0, w - 6.0, 32.0);
-                if ui.visible(c) && ui.button(id("dcsound", i), c, &s.name, false) {
-                    m.go(Cmd::Discord(DiscordCmd::Play(s.clone())));
-                }
-            }
-            v.sounds.len().div_ceil(3) as f32 * 38.0
-        });
-        return;
-    }
-    ui.scroll(id("dcpeople", 0), q, |ui, o| {
-        let th = ui.th;
-        for (i, p) in c.people.iter().enumerate() {
-            let mut c = r(o.x, o.y + i as f32 * 32.0, o.w - 6.0, 30.0);
-            if !ui.visible(c) {
-                continue;
-            }
-            let dot = c.take_left(30.0).center(24.0, 24.0);
-            // The marks are at the end of the line here.
-            face(ui, m, id("dcface", i), &Person { muted: false, ..p.clone() }, dot);
-            c.take_left(6.0);
-            if p.deaf {
-                ui.p.icon(c.take_right(22.0), "headphone-off", 13.0, th.error);
-            }
-            if p.muted {
-                ui.p.icon(c.take_right(22.0), "mic-off", 13.0, th.error);
-            }
-            ui.text(c, &p.name, Font::Body, if p.speaking { th.text } else { th.text2 }, Al::Left);
-        }
-        c.people.len() as f32 * 32.0
-    });
-}
-
 fn heading(ui: &mut Ui, q: &mut R, s: &str) -> R {
     let h = q.take_top(26.0);
     ui.text(r(h.x, h.y - 2.0, h.w, 22.0), s, Font::Title, ui.th.text, Al::Left);
@@ -1105,7 +880,6 @@ fn panel(ui: &mut Ui, m: &mut Model, w: WidgetId, q: R) {
         WidgetId::Calendar => calendar(ui, m, b),
         WidgetId::Launcher => launcher(ui, m, b),
         WidgetId::Notifications => notifications(ui, m, b),
-        WidgetId::Discord => discord(ui, m, b),
         WidgetId::Battery => {}
     }
 }

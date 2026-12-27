@@ -62,11 +62,11 @@ mod tests {
     fn interface_uses_only_known_keys() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../app/src");
         let mut missing = Vec::new();
-        for f in ["app.rs", "discord.rs", "panels.rs", "settings.rs"] {
+        for f in ["app.rs", "panels.rs", "settings.rs"] {
             let s = std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
             for part in s.split('"').skip(1).step_by(2) {
                 let known = part.split('.').next().is_some_and(|p| {
-                    ["set", "pr", "adv", "ab", "dc", "in", "nt", "tr", "dl", "clip", "shelf", "timer", "media", "sys", "cal", "app", "key", "tray",
+                    ["set", "pr", "adv", "ab", "in", "nt", "tr", "dl", "clip", "shelf", "timer", "media", "sys", "cal", "app", "key", "tray",
                      "battery", "audio", "mic", "task", "launch", "click", "fs", "mon", "align", "idle", "theme", "unit", "w", "lang", "time"].contains(&p)
                 });
                 let looks = part.contains('.') && !part.contains(['{', ' ', '/']) && !part.ends_with(".rs") && !part.ends_with(".json");
