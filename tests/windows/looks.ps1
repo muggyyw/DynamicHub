@@ -16,7 +16,7 @@ function T($k) { $text[$k][$n] }
 function Back($name) { [void][D]::SystemParametersInfo(20, 0, "$src\bg-$name.png", 3); Start-Sleep -Milliseconds 1500 }
 function Take($name) { foreach ($i in 1..5) { $d = [N]::FindWindow('#32770', [NullString]::Value); if ($d -eq [IntPtr]::Zero) { break }; [void][D]::PostMessage($d, 0x10, 0, 0); Start-Sleep -Milliseconds 300 }; Away; Start-Sleep -Milliseconds 900; Shot "$lang-$name" }
 function Music($on) {
-  if ($on) { $a = @(@('Night Drive', 'Coastline'), @("Gece Yolculu$([char]0x11F)u", "K$([char]0x131)y$([char]0x131)"))[$n]; $script:player = Start-Process $MediaHelper "`"$src\cover.png`" `"$($a[0])`" `"$($a[1])`"" -PassThru -WindowStyle Hidden; Assert (Until { Find (Hub) "*$($a[0])*" $true } 12000) 'no music'; Start-Sleep 1 }
+  if ($on) { $song = @(@('Night Drive', 'Coastline'), @("Gece Yolculu$([char]0x11F)u", "K$([char]0x131)y$([char]0x131)"))[$n]; $script:player = Start-Process $MediaHelper "`"$src\cover.png`" `"$($song[0])`" `"$($song[1])`"" -PassThru -WindowStyle Hidden; Assert (Until { Find (Hub) "*$($song[0])*" $true } 12000) 'no music'; Start-Sleep 1 }
   elseif ($script:player) { Stop-Process $script:player -Force -ErrorAction SilentlyContinue; $script:player = $null; Start-Sleep 2 }
 }
 function Timer($time, $label) { Panel (T 'widget.timers'); MouseOn (Hub) (T 'timer.length'); [System.Windows.Forms.SendKeys]::SendWait($time); MouseOn (Hub) (T 'timer.label'); [System.Windows.Forms.SendKeys]::SendWait($label); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 500 }
@@ -31,7 +31,8 @@ foreach ($n in 0, 1) {
     foreach ($l in 'classic', 'notch', 'notch_cover', 'bubbles', 'cover') { $base.look = $l; $base.last_tab = $null; Configure $base; Music $true; Take "look-$l"; if ($l -eq 'notch_cover') { Back 'dusk'; Panel (T 'widget.media'); Take 'media'; CloseHub; Back 'iris' }; if ($l -eq 'cover') { Panel (T 'widget.media'); Take 'media-cover'; CloseHub }; Music $false }
   }
   Check "$lang bubbles" { Back 'sea'; $base.look = 'bubbles'; Configure $base; Music $true; Timer '12' $tea; Take 'bubbles-panel'; CloseHub; Take 'bubbles' }
-  Check "$lang side" { Back 'sand'; $base.dock = 'left'; $base.look = 'bubbles'; Configure $base; Start-Sleep 1; Take 'side'; $base.look = 'notch'; Configure $base; Take 'side-notch'; Panel (T 'widget.timers'); Press (Hub) (T '=Delete'); CloseHub; Music $false; $base.dock = 'top' }
+  Check "$lang side" {  Back 'sand'; $base.dock = 'left'; $base.look = 'bubbles'; Configure $base; Start-Sleep 1; Take 'side'; $base.look = 'notch'; Configure $base; Take 'side-notch'; Panel (T 'widget.timers'); Press (Hub) (T 'delete'); CloseHub }
+  Music $false; $base.dock = 'top'
   Check "$lang notification" { Back 'sky'; $base.look = 'classic'; Configure $base; Timer '0:04' $tea; CloseHub; Away; $msg = "*$((T 'timer.done') -replace '\{\}', $tea)*"; Assert (Until { Find (Hub) $msg $true } 9000) 'no notification'; Take 'notification'; Start-Sleep 6 }
   Check "$lang system" { Back 'sky'; Panel (T 'widget.system'); Away; Start-Sleep 25; Take 'system'; CloseHub; Take 'system-capsule' }
   Check "$lang calendar" { Back 'dusk'; $base.appearance = 'light'; $base.look = 'notch'; Configure $base; Panel (T 'widget.calendar'); Take 'calendar'; CloseHub; $base.appearance = 'dark' }
