@@ -27,8 +27,9 @@ fn main() -> windows::core::Result<()> {
         }))?;
         let d = c.DisplayUpdater()?;
         d.SetType(MediaPlaybackType::Music)?;
-        d.MusicProperties()?.SetTitle(h!("Verification tone"))?;
-        d.MusicProperties()?.SetArtist(h!("Test session"))?;
+        let text = |n, d: &str| HSTRING::from(std::env::args().nth(n).unwrap_or(d.into()));
+        d.MusicProperties()?.SetTitle(&text(2, "Verification tone"))?;
+        d.MusicProperties()?.SetArtist(&text(3, "Test session"))?;
         let art = std::env::args().nth(1).and_then(|p| std::fs::read(p).ok());
         if let Some(px) = &art {
             use windows::Storage::Streams::*;
@@ -41,14 +42,14 @@ fn main() -> windows::core::Result<()> {
             d.SetThumbnail(&RandomAccessStreamReference::CreateFromStream(&s)?)?;
             let t = SystemMediaTransportControlsTimelineProperties::new()?;
             let secs = |s: i64| windows::Foundation::TimeSpan { Duration: s * 10_000_000 };
-            t.SetEndTime(secs(900))?;
-            t.SetMaxSeekTime(secs(900))?;
-            t.SetPosition(secs(400))?;
+            t.SetEndTime(secs(226))?;
+            t.SetMaxSeekTime(secs(226))?;
+            t.SetPosition(secs(84))?;
             c.UpdateTimelineProperties(&t)?;
         }
         d.Update()?;
         c.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
-        SetTimer(Some(h), 1, if art.is_some() { 420_000 } else { 60_000 }, None);
+        SetTimer(Some(h), 1, if art.is_some() { 1_500_000 } else { 60_000 }, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() && m.message != WM_TIMER {
             DispatchMessageW(&m);
