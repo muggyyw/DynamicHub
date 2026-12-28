@@ -62,7 +62,8 @@ foreach ($look in 'classic', 'notch', 'notch_cover', 'bubbles', 'cover') {
     }
   }
   Check "Look ${look}: sides, anywhere and back" {
-    CloseHub; Away; $n = $b.Width; $o = @()
+    # The capsule sums up the tab used last; after the timers it shows the activity.
+    CloseHub; Panel 'Timers'; CloseHub; Away; $n = $b.Width; $o = @()
     foreach ($q in @('left', 2, 0.45), @('right', ($n - 3), 0.45), @('free', ($n * 0.4), 0.5), @('low', ($n * 0.5), 0.85), @('top', ($n / 2), 0.0)) {
       $y = [int]($b.Height * $q[2]); $from = Seen 'Show activity'
       # Held at the capsule, not at the middle of the window with its bubbles.
