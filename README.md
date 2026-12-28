@@ -10,13 +10,16 @@ small capsule, grows when something happens, and opens into a full panel with a 
 **[Microsoft Store](https://apps.microsoft.com/detail/9mvfvfsnpvfw)** · **[Installer](../../releases/latest)** · Windows 10 (1809) or newer, 64-bit · free and open source
 
 <p align="center">
-  <img src="docs/images/system-capsule.png" width="410" alt="CPU and memory in the capsule">
-  <img src="docs/images/notification.png" width="410" alt="A notification">
-  <img src="docs/images/panel.png" width="410" alt="System panel">
-  <img src="docs/images/calendar.png" width="410" alt="Calendar panel">
+  <img src="docs/images/en-looks.jpg" width="828" alt="Five looks: classic, notch, notch with artwork colours, bubbles, artwork colours">
+  <img src="docs/images/en-media.jpg" width="410" alt="Media panel in the colours of the artwork">
+  <img src="docs/images/en-bubbles.jpg" width="410" alt="Timers with the tabs as bubbles">
+  <img src="docs/images/en-side.jpg" width="410" alt="The hub upright at the left edge">
+  <img src="docs/images/en-system.jpg" width="410" alt="System panel">
+  <img src="docs/images/en-notification.jpg" width="410" alt="A notification">
+  <img src="docs/images/en-settings.jpg" width="410" alt="Settings: Appearance">
 </p>
 
-Screenshots are taken from the program running on Windows.
+The pictures show the program running on Windows, with a headline added. The song is made up.
 
 ## What it does
 
@@ -29,7 +32,6 @@ Screenshots are taken from the program running on Windows.
 - **Timers, stopwatch, focus sessions, calendar and reminders**
 - **File shelf**: drop files, take them out elsewhere, copy or move them with progress
 - **Clipboard history**: encrypted, off until you turn it on
-- **Goes where you want it**: drag it with the mouse; at the left or right edge it stands upright
 - **Sound, brightness, app launcher**, light and dark themes, English and Turkish
 
 It is one native program (Rust and Direct2D), with **no account, no telemetry and no ads**.
